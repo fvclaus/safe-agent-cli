@@ -174,6 +174,22 @@ Since only warnings are worth interrupting for, anything that should stop a laun
 `WARNING:` is reserved for what a launch can continue past: a global `~/.claude/CLAUDE.md`, a slow symlink
 scan, and notices that are followed by an interactive prompt anyway.
 
+## Generated CLAUDE.local.md of other folders
+
+Claude Code loads `CLAUDE.local.md` from every folder above the working directory, and from subfolders once the
+agent works in them. A file this tool generated for another launch folder would mix that launch's instructions
+into the session, so every entrypoint (`safe-claude-code`, `safe-codex`, `sbx-claude-code`) runs
+[src/generated-claude-md-check.ts](src/generated-claude-md-check.ts) as its first step, before anything is
+written. It looks at every parent folder up to `/` and runs `find . -name CLAUDE.local.md` below (no skip list,
+symlinks not followed). A file counts when it contains `GENERATED_CLAUDE_LOCAL_MD_MARKER`; hand-written files and
+the launch folder's own file don't. Neither does a file whose deepest containing worktree (per `git worktree
+list`) is a worktree of the same repo other than the launch folder's own, so a linked worktree nested in the
+main one and the main one don't flag each other. Hits are listed in a keyboard prompt
+([src/generated-claude-md-prompt.tsx](src/generated-claude-md-prompt.tsx)), each with the pid of a running session
+that holds its folder's session lock, and the only ways out are `d` (delete them all, then launch) and abort
+(Esc/n/q/Ctrl+C); Enter does nothing. Without a terminal the launch stops with an `ERROR:` and an `rm` command.
+There is no skip option. Errors `find` reports (e.g. unreadable folders) are a `WARNING:`.
+
 ## Claude update
 
 `safe-claude-code` runs `claude update` first in `prepareLaunch`

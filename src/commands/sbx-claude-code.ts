@@ -25,6 +25,7 @@ import { copySymlinkFilesIntoSandbox } from '../sbx/symlink-copy.js';
 import { resolveSymlinkMountPlan } from '../sbx/symlink-mounts.js';
 import { loadUserSettings } from '../user-settings.js';
 import { acquireSessionLock, releaseSessionLock } from '../session-lock.js';
+import { resolveForeignGeneratedClaudeMds } from '../generated-claude-md-check.js';
 
 interface Args {
   genericScript?: string;
@@ -147,6 +148,7 @@ Example:
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  await resolveForeignGeneratedClaudeMds(process.cwd(), log);
   const genericScript = requireGenericScript(args.genericScript);
   if (args.launchCommand.length === 0) {
     throw new Error(

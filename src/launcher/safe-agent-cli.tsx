@@ -17,6 +17,7 @@ import { checkSensitiveEnv } from '../env-check.js';
 import { gitDir, gitRepoDetectedMessage, isGitRepo, missingMandatoryGithub } from '../git-remote.js';
 import { log, writeLaunchLogFile } from '../launch-log.js';
 import { acquireSessionLock, releaseSessionLock } from '../session-lock.js';
+import { resolveForeignGeneratedClaudeMds } from '../generated-claude-md-check.js';
 
 interface ProjectSelectorProps {
   projects: string[];
@@ -261,6 +262,7 @@ export async function runSafeAgentCli(adapter: AgentAdapter): Promise<void> {
     printHelpAndExit(adapter);
   }
 
+  await resolveForeignGeneratedClaudeMds(process.cwd(), log);
   abortIfSnap('uv', 'https://docs.astral.sh/uv/getting-started/installation/');
   // Adapter flags are plain booleans, so they're pulled out before the shared
   // integration options are parsed; anything left over is still parsed strictly.

@@ -90,6 +90,12 @@ export function acquireSessionLock(repoRoot: string, fingerprint: SessionFingerp
   heldLockPath = path;
 }
 
+/** The pid of a still-running session holding the lock for `repoRoot`, if there is one. */
+export function runningSessionPid(repoRoot: string): number | undefined {
+  const existing = readLock(lockPath(repoRoot));
+  return existing && isProcessAlive(existing.pid) ? existing.pid : undefined;
+}
+
 /** Releases the lock this process holds, if any — a no-op if it was never acquired or already released. */
 export function releaseSessionLock(): void {
   if (!heldLockPath) return;
