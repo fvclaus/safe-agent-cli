@@ -90,10 +90,10 @@ export function stripUnshareNetAndFixTrap(argv: readonly string[]): string[] {
 }
 
 // Inside the sandbox Claude Code exposes its proxy on fixed ports: each sandboxed
-// command starts `socat TCP-LISTEN:3128` / `TCP-LISTEN:1080` relays to the
-// session's /tmp/claude-http-<hash>.sock, and points every proxy variable at
-// localhost:3128 / localhost:1080. That only works in a private network
-// namespace. With --unshare-net stripped, all sandboxed commands of all sessions
+// command starts socat relays on 3128 / 1080 to the session's
+// /tmp/claude-http-<hash>.sock, and points every proxy variable at port 3128 / 1080
+// of the loopback, named `localhost` or `127.0.0.1` depending on the Claude Code
+// version and the variable. That only works in a private network namespace. With --unshare-net stripped, all sandboxed commands of all sessions
 // share the host namespace: the first relay to bind 3128 wins, the others fail
 // silently, and their requests reach another session's proxy backend, which
 // rejects the credential with 407.
@@ -107,11 +107,19 @@ export const SANDBOX_SOCKS_PROXY_PORT = '1080';
 export const HOST_HTTP_PROXY_PORT_VAR = 'CLAUDE_CODE_HOST_HTTP_PROXY_PORT';
 export const HOST_SOCKS_PROXY_PORT_VAR = 'CLAUDE_CODE_HOST_SOCKS_PROXY_PORT';
 
-// `socat TCP-LISTEN:3128,fork,reuseaddr UNIX-CONNECT:/tmp/claude-http-<hash>.sock >/dev/null 2>&1 &`
-const SANDBOX_RELAY = /socat TCP-LISTEN:(?:3128|1080),\S* UNIX-CONNECT:\S+ >\/dev\/null 2>&1 &[ \t]*/g;
+// Either form of the relay, each started in the background:
+//   socat TCP-LISTEN:3128,fork,reuseaddr UNIX-CONNECT:/tmp/claude-http-<hash>.sock >/dev/null 2>&1 &
+//   { socat TCP6-LISTEN:3128,ipv6only=0,… "UNIX-CONNECT:$_srt_sock" || exec socat TCP4-LISTEN:3128,… "UNIX-CONNECT:$_srt_sock"; } >/dev/null 2>&1 &
+// The command string waits for the relays only while they run (`kill -0 "$_srt_http" …`),
+// so without them it goes straight on.
+const SANDBOX_RELAY =
+  /(?:socat TCP-LISTEN:(?:3128|1080),\S* UNIX-CONNECT:\S+|\{ socat TCP6-LISTEN:(?:3128|1080),[^\n{}]*; \}) >\/dev\/null 2>&1 &[ \t]*/g;
+// `localhost:3128`, `127.0.0.1:1080`: the loopback endpoints of the relays.
+const SANDBOX_HTTP_ENDPOINT = /\b(localhost|127\.0\.0\.1):3128\b/g;
+const SANDBOX_SOCKS_ENDPOINT = /\b(localhost|127\.0\.0\.1):1080\b/g;
 // Exported into GIT_CONFIG_PARAMETERS by the command string so git never asks a
 // credential helper for the proxy's own credentials.
-const GIT_PROXY_CREDENTIAL_KEY = 'credential.http://localhost:3128.helper';
+const GIT_PROXY_CREDENTIAL_KEY = /credential\.http:\/\/(localhost|127\.0\.0\.1):3128\.helper/g;
 
 interface HostProxyPorts {
   http: string;
@@ -138,8 +146,8 @@ export function findHostProxyPorts(
 
 function repointProxyValue(value: string, ports: HostProxyPorts): string {
   return value
-    .replace(/localhost:3128\b/g, `localhost:${ports.http}`)
-    .replace(/localhost:1080\b/g, `localhost:${ports.socks}`)
+    .replace(SANDBOX_HTTP_ENDPOINT, `$1:${ports.http}`)
+    .replace(SANDBOX_SOCKS_ENDPOINT, `$1:${ports.socks}`)
     .replace(/proxyport=3128\b/g, `proxyport=${ports.http}`);
 }
 
@@ -178,8 +186,7 @@ export function routeProxyToHostBackend(
     out.push(
       a
         .replace(SANDBOX_RELAY, '')
-        .split(GIT_PROXY_CREDENTIAL_KEY)
-        .join(`credential.http://localhost:${ports.http}.helper`),
+        .replace(GIT_PROXY_CREDENTIAL_KEY, `credential.http://$1:${ports.http}.helper`),
     );
   }
 

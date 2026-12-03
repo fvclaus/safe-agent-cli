@@ -211,6 +211,60 @@ describe('routeProxyToHostBackend', () => {
     const noPort = args.slice(3);
     expect(routeProxyToHostBackend(noPort, {})).toEqual(noPort);
   });
+
+  describe('with the 127.0.0.1 endpoints and IPv6-first relays of current Claude Code', () => {
+    const relay = (port: string) =>
+      `_srt_sock=${sock}; [ -S "$_srt_sock" ] || _srt_sock=/proc/no-socket\n` +
+      `{ socat TCP6-LISTEN:${port},ipv6only=0,fork,reuseaddr,backlog=4096 "UNIX-CONNECT:$_srt_sock" || ` +
+      `exec socat TCP4-LISTEN:${port},fork,reuseaddr,backlog=4096 "UNIX-CONNECT:$_srt_sock"; } >/dev/null 2>&1 &\n`;
+    const currentCommand =
+      `${relay('3128')}_srt_http=$!\n${relay('1080')}_srt_socks=$!\n` +
+      `${UPSTREAM_FIXED_TRAP}\n` +
+      `while [ -r /proc/net/sockstat ] && kill -0 "$_srt_http" "$_srt_socks" 2>/dev/null; do break; done\n` +
+      `export GIT_CONFIG_PARAMETERS="'credential.http://127.0.0.1:3128.helper='" && eval 'curl 127.0.0.1:3128'`;
+    const currentArgs = [
+      '--setenv', 'CLAUDE_CODE_HOST_HTTP_PROXY_PORT', '41029',
+      '--setenv', 'CLAUDE_CODE_HOST_SOCKS_PROXY_PORT', '41029',
+      '--setenv', 'HTTPS_PROXY', 'http://u:p@127.0.0.1:3128',
+      '--setenv', 'GRPC_PROXY', 'http://u:p@127.0.0.1:3128',
+      '--setenv', 'DOCKER_HTTPS_PROXY', 'http://u:p@127.0.0.1:3128',
+      '--setenv', 'FTP_PROXY', 'socks5h://u:p@localhost:1080',
+      '--setenv', 'CLOUDSDK_PROXY_ADDRESS', '127.0.0.1',
+      '--setenv', 'CLOUDSDK_PROXY_PORT', '3128',
+      '--setenv', 'NO_PROXY', 'localhost,127.0.0.1,::1',
+      '--', '/bin/bash', '-c', currentCommand,
+    ];
+
+    test('points the proxy variables at the host backend, keeping the host name', () => {
+      const out = routeProxyToHostBackend(currentArgs, {});
+      expect(out.slice(6, 27)).toEqual([
+        '--setenv', 'HTTPS_PROXY', 'http://u:p@127.0.0.1:41029',
+        '--setenv', 'GRPC_PROXY', 'http://u:p@127.0.0.1:41029',
+        '--setenv', 'DOCKER_HTTPS_PROXY', 'http://u:p@127.0.0.1:41029',
+        '--setenv', 'FTP_PROXY', 'socks5h://u:p@localhost:41029',
+        '--setenv', 'CLOUDSDK_PROXY_ADDRESS', '127.0.0.1',
+        '--setenv', 'CLOUDSDK_PROXY_PORT', '41029',
+        '--setenv', 'NO_PROXY', 'localhost,127.0.0.1,::1',
+      ]);
+    });
+
+    test('drops both relays and repoints the git credential key, but not the user command', () => {
+      const cmd = routeProxyToHostBackend(currentArgs, {}).at(-1)!;
+      expect(cmd).not.toContain('socat');
+      expect(cmd).toContain('_srt_http=$!\n');
+      expect(cmd).toContain(UPSTREAM_FIXED_TRAP);
+      expect(cmd).toContain("'credential.http://127.0.0.1:41029.helper='");
+      expect(cmd).toContain("eval 'curl 127.0.0.1:3128'");
+    });
+
+    test('leaves a command that still runs after the relays are dropped', () => {
+      const cmd = routeProxyToHostBackend(currentArgs, {}).at(-1)!;
+      const script = cmd.slice(0, cmd.indexOf('export GIT_CONFIG_PARAMETERS')) + 'echo reached';
+      const run = Bun.spawnSync(['bash', '-c', script]);
+      expect(run.stdout.toString()).toBe('reached\n');
+      expect(run.exitCode).toBe(0);
+    });
+  });
 });
 
 describe('parseGitdir', () => {
