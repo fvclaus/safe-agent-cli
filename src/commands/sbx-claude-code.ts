@@ -9,7 +9,7 @@ import { hasRtkHook } from '../rtk.js';
 import { ensureClaudeSandboxSetting } from '../claude-sandbox-setting.js';
 import { claudeSettingsPaths, SKIP_SETTINGS_SCHEMA_FLAG, verifyClaudeSettingsOrExit } from '../claude-settings-validation.js';
 import { ensureDefaultModel } from '../default-model.js';
-import { ensureDefaultModelEffortLevels } from '../default-model-effort.js';
+import { ensureDefaultEffortLevel } from '../default-effort-level.js';
 import { isGithubConfigured } from '../sbx/github-secret.js';
 import {
   requireGenericScript,
@@ -207,7 +207,7 @@ async function main(): Promise<void> {
   // directory into the sandbox at the same path, so this is the same file
   // Claude Code reads once launched inside the container.
   ensureClaudeSandboxSetting(false, log);
-  ensureDefaultModelEffortLevels(log);
+  await ensureDefaultEffortLevel(log);
 
   const settingsSbx = loadSettingsSbx(settingsSbxPath);
   log(chalk.bold.green('OK:') + ` loaded ${settingsSbxPath}`);

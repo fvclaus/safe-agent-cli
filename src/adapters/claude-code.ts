@@ -9,7 +9,7 @@ import { ensureClaudeSandboxSetting } from '../claude-sandbox-setting.js';
 import { SKIP_UPDATE_FLAG, updateClaudeCode } from '../claude-update.js';
 import { claudeSettingsPaths, SKIP_SETTINGS_SCHEMA_FLAG, verifyClaudeSettingsOrExit } from '../claude-settings-validation.js';
 import { ensureDefaultModel } from '../default-model.js';
-import { ensureDefaultModelEffortLevels } from '../default-model-effort.js';
+import { ensureDefaultEffortLevel } from '../default-effort-level.js';
 import { mergeReadPaths, safeChainReadPaths } from '../safe-chain.js';
 import { loadUserSettings } from '../user-settings.js';
 import { expandHome, formatGenerateSummary, generateClaudeLocalMd, type MatchContext } from '../claude-fragments.js';
@@ -375,7 +375,7 @@ export const claudeCodeAdapter: AgentAdapter = {
     ensureClaudeStubDirs();
     ensureGitignoreStubs();
     ensureClaudeSandboxSetting(true, log);
-    ensureDefaultModelEffortLevels(log);
+    await ensureDefaultEffortLevel(log);
     ensureDefaultModel(settings.defaultClaudeModel, log);
     ensureProjectSettingsJson();
     ensureUserSafeChainReadAccess();
