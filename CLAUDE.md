@@ -24,8 +24,8 @@ MUST use **bun** for all package management and script execution. NEVER use npm,
   Shared helper that forces `sandbox.enabled` in the project's (host-side) `.claude/settings.local.json`. Used
   with `true` by the bwrap adapter and `false` by `sbx-claude-code` — see the sbx adapter section below for why
   this is a host-side write, not a write into the sandbox container.
-- [src/default-model.ts](src/default-model.ts), [src/default-model-effort.ts](src/default-model-effort.ts)
-  Seed a default `model` and per-model `effortLevel` into the project's `.claude/settings.local.json` — see
+- [src/default-model.ts](src/default-model.ts), [src/default-effort-level.ts](src/default-effort-level.ts)
+  Seed a default `model` and `effortLevel` into the project's `.claude/settings.local.json` — see
   "Project defaults" below.
 - [src/launch-log.ts](src/launch-log.ts), [src/launch-log-plugin/](src/launch-log-plugin/)
   Every pre-launch status line goes through the shared `log`, which still prints to stderr and keeps a copy.
@@ -127,18 +127,26 @@ inside the container.
 
 ## Project defaults
 
-Claude Code saves `/model` and `/effort` picks in the global `~/.claude/settings.json`, where they leak into
-every other project. Both Claude launch paths (bwrap and sbx) therefore seed the project's (host-side)
-`.claude/settings.local.json`, which takes precedence:
+Claude Code saves `/model` and `/effort` picks in the global `~/.claude/settings.json` (`/effort` per model,
+under `modelSettings.<model>.effortLevel`), where they leak into every other project. Both Claude launch paths
+(bwrap and sbx) therefore seed the project's (host-side) `.claude/settings.local.json`, which takes precedence:
 
 - [src/default-model.ts](src/default-model.ts) writes `model` from `defaultClaudeModel` in
   `~/.config/safe-agent-cli/settings.json` — verbatim, no list of known models. Unset means nothing is written.
-- [src/default-model-effort.ts](src/default-model-effort.ts) writes `effortLevel: "medium"` for every model
-  under `modelSettings` in `~/.claude/settings.json`.
-
-Both seed once: a value already in `settings.local.json`, seeded or hand-set, is never changed, so a later
-change of `defaultClaudeModel` only reaches projects without a `model`. Only `settings.local.json` is
-consulted — a `model` in the checked-in `.claude/settings.json` does not prevent seeding.
+  Seeded once: a `model` already in `settings.local.json`, seeded or hand-set, is never changed. Only
+  `settings.local.json` is consulted — a `model` in the checked-in `.claude/settings.json` does not prevent
+  seeding.
+- [src/default-effort-level.ts](src/default-effort-level.ts) copies the top-level `effortLevel` of
+  `~/.claude/settings.json` as the top-level `effortLevel` of `settings.local.json`. `/effort` never writes that
+  global key, so it is the user's stable default; Claude Code ignores it in the user file for current models but
+  honors it in the project file, for every model, above the per-model levels `/effort` saves globally. A missing
+  global `effortLevel` is an `ERROR:`. The first copy is silent. When the project has a different top-level
+  value or any per-model `effortLevel` (which would override the top-level one within the same file), a keyboard
+  prompt ([src/default-effort-level-prompt.tsx](src/default-effort-level-prompt.tsx)) offers `y` (set the
+  top-level value, delete the per-model `effortLevel` keys and entries left empty), `n` (keep, remember) and
+  Esc/Ctrl+C (abort). A `n` is stored under `declinedEffortLevelUpdates` in the local state file, keyed by launch
+  folder with the refused global value: no question, no log line until that value changes. Without a terminal
+  nothing changes.
 
 Every write to that file goes through `updateClaudeLocalSettings`
 ([src/claude-local-settings.ts](src/claude-local-settings.ts)), which keeps all other keys and leaves the file
@@ -204,7 +212,8 @@ container, where the host's `claude` is not the one being launched.
 
 [src/local-state.ts](src/local-state.ts) owns `$XDG_CONFIG_HOME/safe-agent-cli/state.json` (default
 `~/.config/safe-agent-cli/`): machine- and user-local state, never synced, unlike `settings.json` next
-to it. Each feature owns one top-level key (`lastClaudeUpdate`, `sbxSymlinkApprovals`); a write
+to it. Each feature owns one top-level key (`lastClaudeUpdate`, `sbxSymlinkApprovals`,
+`declinedEffortLevelUpdates`); a write
 re-reads the file and replaces only its own key, keeping all others, unknown ones included. A
 malformed file is moved to `state.json.bak` with a `WARNING:` and replaced — never a stop. The
 obsolete `sbx-symlink-approvals.json` is deleted when the approvals load, without carrying it over.
