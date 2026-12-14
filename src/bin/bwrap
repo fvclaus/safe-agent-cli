@@ -1,8 +1,11 @@
 #!/usr/bin/env bun
 /**
  * bwrap shim — intercepts Claude Code's sandbox invocations before they reach the
- * real bwrap. The launcher puts this file on PATH ahead of the genuine bwrap and
- * points REAL_BWRAP at the real one (see src/adapters/claude-code.ts).
+ * real bwrap. Claude Code runs it through the managed `sandbox.bwrapPath` (see
+ * src/managed-bwrap-path.ts), which covers every Claude Code session on the
+ * machine. Only a session safe-agent-cli launched sets REAL_BWRAP (see
+ * src/adapters/claude-code.ts); in any other the shim passes the arguments
+ * through to the genuine bwrap unchanged.
  *
  * This file is the thin I/O layer: it reads argv/env, probes the filesystem, and
  * execs the real bwrap. All argument-transformation logic lives in (and is
@@ -30,9 +33,8 @@
  * sidesteps the problem entirely.
  */
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import {
   appendWritableRebinds,
   commandRequestsDebug,
@@ -48,32 +50,30 @@ import {
   stripUnshareNetAndFixTrap,
   type WorktreeProbe,
 } from './bwrap-transform.js';
+import { isElfBinary, resolveRealBwrap } from '../real-bwrap.js';
 
-const REAL_BWRAP = process.env['REAL_BWRAP'] || '/usr/bin/bwrap';
+const SESSION_REAL_BWRAP = process.env['REAL_BWRAP'] || undefined;
+const REAL_BWRAP = SESSION_REAL_BWRAP ?? resolveRealBwrap();
 // Either for the whole session (set before launch) or for one Bash command that
 // itself sets BWRAP_WRAPPER_DEBUG=1.
 const DEBUG = Boolean(process.env[DEBUG_VAR]) || commandRequestsDebug(process.argv.slice(2));
 const LOG = '/tmp/bwrap-wrapper.log';
 const HOME = process.env['HOME'] ?? '';
 
-// A misdetected REAL_BWRAP pointing back at this very script (e.g. a caller finding
-// "bwrap" on PATH via a naive `which bwrap` when this shim's own directory is already
-// ahead of the real binary — see src/real-bwrap.ts) would otherwise exec into itself:
-// each recursive pass re-applies the transforms below and appends more args on top of
-// the last pass's already-transformed list, growing without bound until it exhausts
-// memory or hits the OS argv-length limit. Fail loudly instead of recursing.
-try {
-  if (realpathSync(REAL_BWRAP) === fileURLToPath(new URL(import.meta.url))) {
-    console.error(
-      `bwrap shim: REAL_BWRAP ("${REAL_BWRAP}") resolves to this same shim script — ` +
-      'refusing to exec into itself (this would recurse and grow its argument list ' +
-      'without bound). This means whatever set REAL_BWRAP found this shim on PATH ' +
-      'instead of the genuine bubblewrap binary — see src/real-bwrap.ts.',
-    );
-    process.exit(1);
-  }
-} catch {
-  // REAL_BWRAP not resolvable (e.g. missing) — let the real spawnSync below report it.
+// A REAL_BWRAP that is a script rather than the genuine bubblewrap binary is a
+// bwrap shim, this one or another checkout's (e.g. found by a naive `which bwrap`
+// while a shim's directory is ahead on PATH). Exec'ing it would recurse: each pass
+// re-applies the transforms and appends more args to the last pass's list, growing
+// without bound until memory runs out or the OS argv-length limit is hit. Fail
+// loudly instead. A missing REAL_BWRAP is left to spawnSync below to report.
+if (existsSync(REAL_BWRAP) && !isElfBinary(REAL_BWRAP)) {
+  console.error(
+    `bwrap shim: REAL_BWRAP ("${REAL_BWRAP}") is not the bubblewrap binary but a script, ` +
+    'most likely a bwrap shim — refusing to exec it (that would recurse and grow the ' +
+    'argument list without bound). Whatever set REAL_BWRAP found a shim on PATH instead ' +
+    'of the genuine bubblewrap binary — see src/real-bwrap.ts.',
+  );
+  process.exit(1);
 }
 
 function debugLog(line: string): void {
@@ -88,66 +88,73 @@ function debugLog(line: string): void {
 
 if (DEBUG) debugLog(`argv: ${redactArgsForLog(process.argv.slice(2)).join(' ')}`);
 
-// ── 1 & 2. Strip --unshare-net and fix the exit-code-eating trap ────────────────
-let args = stripUnshareNetAndFixTrap(process.argv.slice(2));
+// The rewrites, for a session safe-agent-cli launched.
+function transform(argv: readonly string[]): string[] {
+  // ── 1 & 2. Strip --unshare-net and fix the exit-code-eating trap ────────────────
+  let args = stripUnshareNetAndFixTrap(argv);
 
-// ── 2b. Route the proxy to this session's own host backend ──────────────────────
-args = routeProxyToHostBackend(args, process.env);
+  // ── 2b. Route the proxy to this session's own host backend ──────────────────────
+  args = routeProxyToHostBackend(args, process.env);
 
-// ── 3. Inject worktree gitdir binds ─────────────────────────────────────────────
-const worktreeProbe: WorktreeProbe = {
-  isPointerFile: (src) => existsSync(src) && statSync(src).isFile(),
-  readPointer: (src) => readFileSync(src, 'utf8'),
-};
-args = injectWorktreeBinds(args, worktreeProbe);
+  // ── 3. Inject worktree gitdir binds ─────────────────────────────────────────────
+  const worktreeProbe: WorktreeProbe = {
+    isPointerFile: (src) => existsSync(src) && statSync(src).isFile(),
+    readPointer: (src) => readFileSync(src, 'utf8'),
+  };
+  args = injectWorktreeBinds(args, worktreeProbe);
 
-// ── 4. Honor allowWrite by removing the harness's deny wall selectively ──────────
-const projectRoot = discoverProjectRoot(args, process.cwd());
+  // ── 4. Honor allowWrite by removing the harness's deny wall selectively ──────────
+  const projectRoot = discoverProjectRoot(args, process.cwd());
 
-function readFilesystemArray(file: string, key: 'allowWrite' | 'denyWrite'): string[] {
-  try {
-    const parsed = JSON.parse(readFileSync(file, 'utf8')) as {
-      sandbox?: { filesystem?: Record<string, unknown> };
-    };
-    const arr = parsed?.sandbox?.filesystem?.[key];
-    return Array.isArray(arr) ? (arr as string[]) : [];
-  } catch {
-    return [];
+  function readFilesystemArray(file: string, key: 'allowWrite' | 'denyWrite'): string[] {
+    try {
+      const parsed = JSON.parse(readFileSync(file, 'utf8')) as {
+        sandbox?: { filesystem?: Record<string, unknown> };
+      };
+      const arr = parsed?.sandbox?.filesystem?.[key];
+      return Array.isArray(arr) ? (arr as string[]) : [];
+    } catch {
+      return [];
+    }
   }
+
+  const writePrefixes: string[] = [];
+  const denyPrefixes: string[] = [];
+  for (const file of [
+    join(HOME, '.claude', 'settings.json'),
+    join(projectRoot, '.claude', 'settings.json'),
+    join(projectRoot, '.claude', 'settings.local.json'),
+  ]) {
+    if (!existsSync(file)) continue;
+    for (const p of readFilesystemArray(file, 'allowWrite')) {
+      const r = resolveSettingsPath(p, projectRoot, HOME);
+      if (r) writePrefixes.push(r);
+    }
+    for (const p of readFilesystemArray(file, 'denyWrite')) {
+      const r = resolveSettingsPath(p, projectRoot, HOME);
+      if (r) denyPrefixes.push(r);
+    }
+  }
+
+  args = stripDenyWall(args, writePrefixes, denyPrefixes, (dest) => debugLog(`undeny: ${dest}`));
+
+  // A denyWrite covering the project (e.g. `~/`) stacks a read-only layer over the
+  // root, which the allowWrite handling above deliberately never touches.
+  args = restoreProjectRootWritable(args, projectRoot, (root) => debugLog(`restore root: ${root}`));
+
+  // Re-bind whitelisted paths read-write after the deny wall so they win over any
+  // ancestor deny (e.g. allowWrite ".claude/hooks/.venv" under a denied
+  // ".claude/hooks"). Only bind paths that exist and aren't re-denied — bwrap fails
+  // to bind a missing source.
+  const rebindable = writePrefixes.filter(
+    (p) => existsSync(p) && !isWithin(p, denyPrefixes),
+  );
+  args = appendWritableRebinds(args, rebindable, (p) => debugLog(`rebind: ${p}`));
+  return args;
 }
 
-const writePrefixes: string[] = [];
-const denyPrefixes: string[] = [];
-for (const file of [
-  join(HOME, '.claude', 'settings.json'),
-  join(projectRoot, '.claude', 'settings.json'),
-  join(projectRoot, '.claude', 'settings.local.json'),
-]) {
-  if (!existsSync(file)) continue;
-  for (const p of readFilesystemArray(file, 'allowWrite')) {
-    const r = resolveSettingsPath(p, projectRoot, HOME);
-    if (r) writePrefixes.push(r);
-  }
-  for (const p of readFilesystemArray(file, 'denyWrite')) {
-    const r = resolveSettingsPath(p, projectRoot, HOME);
-    if (r) denyPrefixes.push(r);
-  }
-}
-
-args = stripDenyWall(args, writePrefixes, denyPrefixes, (dest) => debugLog(`undeny: ${dest}`));
-
-// A denyWrite covering the project (e.g. `~/`) stacks a read-only layer over the
-// root, which the allowWrite handling above deliberately never touches.
-args = restoreProjectRootWritable(args, projectRoot, (root) => debugLog(`restore root: ${root}`));
-
-// Re-bind whitelisted paths read-write after the deny wall so they win over any
-// ancestor deny (e.g. allowWrite ".claude/hooks/.venv" under a denied
-// ".claude/hooks"). Only bind paths that exist and aren't re-denied — bwrap fails
-// to bind a missing source.
-const rebindable = writePrefixes.filter(
-  (p) => existsSync(p) && !isWithin(p, denyPrefixes),
-);
-args = appendWritableRebinds(args, rebindable, (p) => debugLog(`rebind: ${p}`));
+const args = SESSION_REAL_BWRAP === undefined ? process.argv.slice(2) : transform(process.argv.slice(2));
+if (SESSION_REAL_BWRAP === undefined) debugLog('pass-through: REAL_BWRAP is not set, so this session is not safe-agent-cli\'s');
 
 // ── Exec the real bwrap ─────────────────────────────────────────────────────────
 // The old bash shim used `exec`, which preserves every inherited file descriptor.

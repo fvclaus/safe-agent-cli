@@ -187,11 +187,12 @@ aborts when it is wrong. Fix it with `git remote set-head origin --auto`.
 Claude Code sandboxes every Bash command with `bwrap` (bubblewrap), building the
 argument list itself. Some of those defaults are hardcoded in the harness and
 cannot be changed through settings. This repo ships a shim at
-[`src/bin/bwrap`](src/bin/bwrap) — placed on `PATH` ahead of the real `bwrap` by
-the Claude adapter (with `REAL_BWRAP` pointing at the genuine one) — that
-rewrites the arguments on the way through to fix four problems. The pure
-rewriting logic lives in [`src/bin/bwrap-transform.ts`](src/bin/bwrap-transform.ts)
-and is covered by unit tests.
+[`src/bin/bwrap`](src/bin/bwrap) — run by Claude Code through the managed
+`sandbox.bwrapPath` (see [Setup](#setup-the-managed-sandboxbwrappath) below), with
+`REAL_BWRAP` pointing at the genuine one — that rewrites the arguments on the way
+through to fix four problems. The pure rewriting logic lives in
+[`src/bin/bwrap-transform.ts`](src/bin/bwrap-transform.ts) and is covered by unit
+tests.
 
 1. **Sandboxed processes are unreachable from the host.** Claude Code passes
    `--unshare-net`, giving the sandbox its own network namespace, so a dev
@@ -262,6 +263,32 @@ and is covered by unit tests.
    > the `hooks` block in `.claude/settings.json`, which then execute on the host
    > on the next launch — a sandbox-escape vector. Whitelist only the paths you
    > actually need writable, and use `denyWrite` to re-protect sensitive subtrees.
+
+### Setup: the managed `sandbox.bwrapPath`
+
+Claude Code runs a `bwrap` found on `PATH` only from a folder that only root can
+change, so it never picks up the shim from this repo on its own. It runs the
+shim when the setting `sandbox.bwrapPath` points at it, and it honors that
+setting from managed settings alone. Write it once, as root, into a drop-in:
+
+```bash
+sudo install -d -m 0755 /etc/claude-code/managed-settings.d
+echo '{"sandbox":{"bwrapPath":"<this repo>/src/bin/bwrap"}}' \
+  | sudo tee /etc/claude-code/managed-settings.d/safe-agent-cli.json >/dev/null
+```
+
+`safe-claude-code` checks this before every launch and stops, printing these
+commands for its own checkout, when no managed settings document points
+`sandbox.bwrapPath` at the shim it runs from, or when another one points
+elsewhere.
+
+Managed settings cover every Claude Code session on the machine. The adapter
+sets `REAL_BWRAP` in the sessions it launches; in any other session the shim
+passes the arguments through to the genuine `bwrap` unchanged, so a plain
+`claude` keeps Claude Code's own sandbox. The genuine `bwrap` is the first ELF
+binary named `bwrap` on `PATH`: a shim is a script, so neither this one nor
+another checkout's is ever taken for it, and the shim refuses to exec a
+`REAL_BWRAP` that is a script.
 
 ### Debugging the shim
 

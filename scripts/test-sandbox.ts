@@ -5,11 +5,10 @@
  *
  * Running this nested inside a session safe-agent-cli itself launched can make
  * `which bwrap` find this repo's own shim (already ahead on PATH) instead of the
- * real binary. src/real-bwrap.ts guards against that (skips any `which` match that
- * resolves to the shim), and src/bin/bwrap independently refuses to exec into
- * itself if REAL_BWRAP ever does end up pointing at it anyway — both would
- * otherwise recurse into themselves, growing their argument list without bound
- * until memory is exhausted. Still NEVER add this (or any `bwrap`-invoking
+ * real binary. src/real-bwrap.ts guards against that (takes only an ELF binary,
+ * never a script shim), and src/bin/bwrap independently refuses to exec a
+ * REAL_BWRAP that is a script — a shim exec'ing a shim would otherwise recurse,
+ * growing its argument list without bound until memory is exhausted. Still NEVER add this (or any `bwrap`-invoking
  * command) to a Claude Code `excludedCommands` entry — that runs it unsandboxed,
  * which is a separate, still-real risk independent of the above.
  *

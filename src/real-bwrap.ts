@@ -1,27 +1,34 @@
 import { spawnSync } from 'node:child_process';
-import { realpathSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { closeSync, openSync, readSync } from 'node:fs';
 
-const OWN_SHIM_PATH = fileURLToPath(new URL('./bin/bwrap', import.meta.url));
+const ELF_MAGIC = Buffer.from([0x7f, 0x45, 0x4c, 0x46]);
+
+/** True when `path` is an ELF executable, as bubblewrap is and no script shim is. */
+export function isElfBinary(path: string): boolean {
+  let fd: number | undefined;
+  try {
+    fd = openSync(path, 'r');
+    const head = Buffer.alloc(ELF_MAGIC.length);
+    return readSync(fd, head, 0, head.length, 0) === head.length && head.equals(ELF_MAGIC);
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
 
 /**
- * Finds the genuine bubblewrap binary on PATH, skipping any match that resolves to
- * this repo's own bwrap shim (src/bin/bwrap). `which bwrap` alone is unreliable once
- * this repo's src/bin is already on PATH ahead of the real binary — e.g. when this
- * runs nested inside a session safe-agent-cli itself launched — which otherwise makes
- * the shim treat itself as "the real bwrap" (REAL_BWRAP pointing at itself) and exec
- * into itself repeatedly, growing its argument list without bound on every recursive
- * pass until it exhausts memory or hits the OS argv-length limit.
+ * Finds the genuine bubblewrap binary on PATH: the first `bwrap` that is an ELF
+ * executable. A bwrap shim, this repo's own or another checkout's, is a script,
+ * so it is skipped. Taking a shim for the real bwrap would make it exec a shim
+ * that, in turn, looks for the real bwrap on the same PATH: the two would call
+ * each other without end, growing their argument lists until memory runs out or
+ * the OS argv-length limit is hit.
  */
 export function resolveRealBwrap(): string {
-  const out = spawnSync('which', ['-a', 'bwrap'], { encoding: 'utf8' }).stdout;
+  // Bun hands a child the environment the process started with unless env is
+  // passed, so a PATH changed since then would otherwise go unseen.
+  const out = spawnSync('which', ['-a', 'bwrap'], { encoding: 'utf8', env: process.env }).stdout ?? '';
   const candidates = out.split('\n').map(l => l.trim()).filter(Boolean);
-  for (const c of candidates) {
-    try {
-      if (realpathSync(c) !== OWN_SHIM_PATH) return c;
-    } catch {
-      continue;
-    }
-  }
-  return '/usr/bin/bwrap';
+  return candidates.find(isElfBinary) ?? '/usr/bin/bwrap';
 }

@@ -20,6 +20,16 @@ MUST use **bun** for all package management and script execution. NEVER use npm,
   Owns GCP CLI flags and GCP impersonation setup.
 - [src/adapters/claude-code.ts](src/adapters/claude-code.ts)
   Owns Claude-specific behavior such as `.claude/settings*.json` handling, `bwrap` wiring, and Claude launch args.
+- [src/managed-bwrap-path.ts](src/managed-bwrap-path.ts)
+  Claude Code runs a `bwrap` from PATH only out of a root-only folder, so it reaches the `src/bin/bwrap` shim
+  solely through the managed setting `sandbox.bwrapPath` (`/etc/claude-code/managed-settings.json` and
+  `managed-settings.d/*.json`). Every `safe-claude-code` launch stops with an `ERROR:` and the `sudo` commands
+  for a drop-in unless every managed document that sets it points at this checkout's shim and all of them
+  parse. The setting covers every Claude Code session on the machine, so the shim rewrites only when
+  `REAL_BWRAP` is set, which the adapter does for its own sessions; otherwise it passes the arguments through.
+- [src/real-bwrap.ts](src/real-bwrap.ts)
+  The genuine `bwrap` is the first ELF binary named `bwrap` on PATH; a shim (any checkout's) is a script and is
+  never taken for it, and the shim refuses to exec a `REAL_BWRAP` that is a script.
 - [src/claude-sandbox-setting.ts](src/claude-sandbox-setting.ts)
   Shared helper that forces `sandbox.enabled` in the project's (host-side) `.claude/settings.local.json`. Used
   with `true` by the bwrap adapter and `false` by `sbx-claude-code` — see the sbx adapter section below for why
@@ -282,7 +292,7 @@ If you touch sandbox behavior, run the harness as well.
 
 The harness in [scripts/test-sandbox.ts](scripts/test-sandbox.ts) mirrors the shared launcher setup (GCP/GitHub env setup plus `bwrap` sandboxing) but runs an arbitrary command instead of launching Claude or Codex.
 
-Running this nested inside a session safe-agent-cli itself launched can make `which bwrap` find this repo's own shim (already ahead on PATH) instead of the real binary, pointing `REAL_BWRAP` at the shim itself. `src/real-bwrap.ts` guards against that, and `src/bin/bwrap` independently refuses to exec into itself if `REAL_BWRAP` ever does resolve to it anyway — both would otherwise recurse into themselves, growing their argument list without bound until memory is exhausted and the host crashes. Still **never** add this (or any `bwrap`-invoking command) to a Claude Code `excludedCommands` entry — that runs it unsandboxed, a separate, still-real risk independent of the above.
+Running this nested inside a session safe-agent-cli itself launched can make `which bwrap` find a shim (this checkout's or another's, already ahead on PATH) instead of the real binary. `src/real-bwrap.ts` takes only an ELF binary, and `src/bin/bwrap` independently refuses to exec a `REAL_BWRAP` that is a script — a shim exec'ing a shim would otherwise recurse, growing its argument list without bound until memory is exhausted and the host crashes. Still **never** add this (or any `bwrap`-invoking command) to a Claude Code `excludedCommands` entry — that runs it unsandboxed, a separate, still-real risk independent of the above.
 
 Examples:
 

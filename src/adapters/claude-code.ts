@@ -15,6 +15,11 @@ import { loadUserSettings } from '../user-settings.js';
 import { expandHome, formatGenerateSummary, generateClaudeLocalMd, type MatchContext } from '../claude-fragments.js';
 import { isRtkHookInstalled, missingRtkWritePaths, rtkInitializationFailures } from '../rtk.js';
 import { resolveRealBwrap } from '../real-bwrap.js';
+import { verifyManagedBwrapPathOrExit } from '../managed-bwrap-path.js';
+
+// The bwrap shim and git-sandboxed, both run from here.
+const BIN_DIR = fileURLToPath(new URL('../bin/', import.meta.url)).replace(/\/$/, '');
+const BWRAP_SHIM = join(BIN_DIR, 'bwrap');
 
 // Claude Code's sandbox masks these .claude/ subdirectories (they're on its
 // denyWithinAllow list). When a path doesn't exist on disk, bwrap has to
@@ -331,6 +336,7 @@ export const claudeCodeAdapter: AgentAdapter = {
   ],
   prepareLaunch: async (context) => {
     updateClaudeCode(log, { skip: context.args.adapterFlags.has(SKIP_UPDATE_FLAG) });
+    verifyManagedBwrapPathOrExit(BWRAP_SHIM, log);
     await verifyClaudeSettingsOrExit(
       claudeSettingsPaths(),
       context.args.adapterFlags.has(SKIP_SETTINGS_SCHEMA_FLAG),
@@ -387,22 +393,20 @@ export const claudeCodeAdapter: AgentAdapter = {
       : []),
     ...context.args.rest,
   ],
-  // Put our bwrap shim (src/bin/bwrap) on PATH so it intercepts Claude Code's
-  // sandbox calls; REAL_BWRAP points it at the genuine bwrap. git-sandboxed
-  // lives in this same directory so it rides along on the same PATH entry —
-  // no separate wiring needed, and it survives Claude Code's shell-snapshot
-  // re-sourcing inside each sandboxed command (which clobbers any PATH set
-  // via bwrap args, but not this one, since it was already part of the
-  // snapshot's own captured PATH).
+  // Claude Code runs the bwrap shim (src/bin/bwrap) through the managed
+  // sandbox.bwrapPath that prepareLaunch verified. REAL_BWRAP points the shim at
+  // the genuine bwrap and tells it the session is safe-agent-cli's: without it
+  // the shim passes the arguments through unchanged. git-sandboxed is found on
+  // PATH, which survives Claude Code's shell-snapshot re-sourcing inside each
+  // sandboxed command (that clobbers any PATH set via bwrap args, but not this
+  // one, since it is part of the snapshot's own captured PATH).
   buildSpawnEnv: (context) => {
     const realBwrap = resolveRealBwrap();
-    const srcDir = fileURLToPath(new URL('../', import.meta.url));
-    const binDir = join(srcDir, 'bin');
-    chmodSync(join(binDir, 'bwrap'), 0o755);
-    chmodSync(join(binDir, 'git-sandboxed'), 0o755);
+    chmodSync(BWRAP_SHIM, 0o755);
+    chmodSync(join(BIN_DIR, 'git-sandboxed'), 0o755);
 
     return {
-      PATH: `${binDir}:${process.env['PATH'] ?? ''}`,
+      PATH: `${BIN_DIR}:${process.env['PATH'] ?? ''}`,
       REAL_BWRAP: realBwrap,
       ...(context.launchLogFile !== undefined && {
         [LAUNCH_LOG_ENV]: context.launchLogFile,

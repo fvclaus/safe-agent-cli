@@ -3,8 +3,9 @@ isolation: proxy
 ---
 ### Sandbox: modified `bwrap`
 
-Bash commands run through a `bwrap` shim, not stock Claude Code sandboxing. Source:
-`readlink -f "$(command -v bwrap)"` (transforms in `bwrap-transform.ts` next to it).
+Bash commands run through a `bwrap` shim, not stock Claude Code sandboxing: Claude Code
+runs it through the managed setting `sandbox.bwrapPath`, and the shim execs `$REAL_BWRAP`.
+Source: `readlink -f "$(command -v bwrap)"` (transforms in `bwrap-transform.ts` next to it).
 
 Suspect the shim when the effective sandbox doesn't match the reported config (`/sandbox`,
 the session's sandbox description), e.g.:
