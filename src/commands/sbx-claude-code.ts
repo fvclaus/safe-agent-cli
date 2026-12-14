@@ -95,8 +95,9 @@ Required:
 
 Optional:
   --skip-settings-schema    Skip validating the Claude settings files below
-                             against the schemastore schema (fetched live on
-                             every launch). JSON syntax is still checked.
+                             against the schemastore schema (cached for the
+                             host's claude --version, fetched again when it
+                             changes). JSON syntax is still checked.
 
 Validates (hard error on invalid JSON, a schema violation, or a failed
 schema fetch) ~/.claude/settings.json, the project's .claude/settings.json

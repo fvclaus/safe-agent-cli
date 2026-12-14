@@ -322,7 +322,7 @@ export const claudeCodeAdapter: AgentAdapter = {
   flags: [
     {
       name: SKIP_SETTINGS_SCHEMA_FLAG,
-      help: 'Skip validating Claude settings against the schemastore\nschema (JSON syntax is still checked).',
+      help: 'Skip validating Claude settings against the schemastore\nschema, cached per Claude version (JSON syntax is still\nchecked).',
     },
     {
       name: SKIP_UPDATE_FLAG,

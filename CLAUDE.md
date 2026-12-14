@@ -225,12 +225,26 @@ Every Claude launch path (bwrap and sbx) runs `verifyClaudeSettingsOrExit`
 anything else touches the settings files. It checks `~/.claude/settings.json`,
 the project's `.claude/settings.json` and `.claude/settings.local.json` — plus
 `~/.claude/settings-sbx.json` under `sbx-claude-code` — for JSON syntax and
-against the schemastore schema (`https://json.schemastore.org/claude-code-settings.json`),
-fetched live on every launch. Strict by default: a syntax error, a schema
-violation, or a failed schema fetch aborts the launch. `--skip-settings-schema`
-skips the schema step entirely (no fetch; syntax still checked) — the way out
-when offline. There is no ignore list. `safe-codex` doesn't read Claude settings
-and has no such check.
+against the schemastore schema (`https://json.schemastore.org/claude-code-settings.json`).
+Strict by default: a syntax error, a schema violation, or a failed schema fetch
+aborts the launch. `--skip-settings-schema` skips the schema step entirely (no
+version check, no fetch, no cache; syntax still checked) — the way out when
+offline. There is no ignore list. `safe-codex` doesn't read Claude settings and
+has no such check.
+
+The schema is cached per installed Claude version
+([src/claude-settings-schema-cache.ts](src/claude-settings-schema-cache.ts)) in
+`$XDG_CACHE_HOME/safe-agent-cli/claude-settings-schema.json` (default `~/.cache/`),
+latest version only, as fetched (the overlay is applied after reading). The key
+is the first token of the host's `claude --version`, read after `claude update`;
+`sbx-claude-code` uses the host's version too. When the version matches, the cached schema is used
+without a fetch; otherwise it is fetched and cached once the overlay applies and
+it compiles — a violation doesn't prevent the write, and a failed validation
+never triggers a second fetch. A missing, malformed or no-longer-compiling cache
+is a silent miss. A failed fetch is an `ERROR:` even when a schema for an older
+version is cached. When the version can't be determined, the schema is fetched
+live without touching the cache, with an `INFO:` line saying why. The `OK:` line
+names the source (`cached for Claude X`, `fetched for Claude X`, `fetched live`).
 
 When the schemastore schema lags behind Claude Code's documented settings, the
 fix goes into [src/claude-settings-schema-overlay.ts](src/claude-settings-schema-overlay.ts):

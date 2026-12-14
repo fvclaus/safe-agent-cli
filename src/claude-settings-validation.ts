@@ -4,6 +4,13 @@ import ajvFormats from 'ajv-formats';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import {
+  claudeSettingsSchemaCachePath,
+  detectClaudeVersion,
+  readCachedSchema,
+  writeCachedSchema,
+  type ClaudeVersionResult,
+} from './claude-settings-schema-cache.js';
 import { applySchemaOverlay } from './claude-settings-schema-overlay.js';
 
 // Claude Code silently ignores a settings file it can't parse, and silently
@@ -11,7 +18,9 @@ import { applySchemaOverlay } from './claude-settings-schema-overlay.js';
 // permission rule just quietly disappears. Every launch path checks the
 // user-authored settings files up front: syntax always, and shape against the
 // schemastore schema unless --skip-settings-schema is passed. The schema is
-// fetched live on every launch, so it tracks schemastore; a failed fetch is as
+// cached for the installed Claude version (see claude-settings-schema-cache.ts)
+// and fetched again once that version changes; when the version can't be
+// determined it is fetched live, bypassing the cache. A failed fetch is as
 // fatal as a violation, since "strict" means "don't launch unvalidated".
 
 export const CLAUDE_SETTINGS_SCHEMA_URL = 'https://json.schemastore.org/claude-code-settings.json';
@@ -38,7 +47,27 @@ export function claudeSettingsPaths(home = homedir(), project = process.cwd()): 
 
 export interface ValidateOptions {
   skipSchema: boolean;
+  /** Called only when the schema is needed. */
+  claudeVersion: () => ClaudeVersionResult;
+  cachePath: string;
   fetchSchema?: SchemaFetcher;
+}
+
+/** Where the schema the files were validated against came from. */
+export type SchemaSource =
+  | { kind: 'cached'; claudeVersion: string }
+  | { kind: 'fetched'; claudeVersion: string }
+  | { kind: 'live' };
+
+export interface ValidationResult {
+  /** One message per problem; empty means everything passed. */
+  errors: string[];
+  /** Problems that don't stop the launch, e.g. a cache that couldn't be written. */
+  warnings: string[];
+  /** Why the cache was bypassed, when the Claude version couldn't be determined. */
+  claudeVersionUnknown?: string;
+  /** Set once a schema was obtained, i.e. unless the schema step was skipped or never reached. */
+  schemaSource?: SchemaSource;
 }
 
 export function compileSettingsValidator(schema: object): ValidateFunction {
@@ -59,46 +88,95 @@ function formatSchemaError(path: string, e: ErrorObject): string {
   return `${path}: ${where} ${detail}`;
 }
 
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
 /**
- * Checks each existing file in `paths` (missing files are skipped) and
- * returns one message per problem; an empty array means everything passed.
+ * Checks each existing file in `paths` (missing files are skipped). The
+ * schema comes from the cache when it holds one for the installed Claude
+ * version that still compiles; otherwise it is fetched, and cached only once
+ * it compiles, so an unusable response is never kept.
  */
-export async function validateClaudeSettingsFiles(paths: string[], options: ValidateOptions): Promise<string[]> {
-  const errors: string[] = [];
+export async function validateClaudeSettingsFiles(paths: string[], options: ValidateOptions): Promise<ValidationResult> {
+  const result: ValidationResult = { errors: [], warnings: [] };
   const parsed: Array<{ path: string; value: unknown }> = [];
   for (const path of paths) {
     if (!existsSync(path)) continue;
     try {
       parsed.push({ path, value: JSON.parse(readFileSync(path, 'utf8')) });
     } catch (e) {
-      errors.push(`${path} contains invalid JSON: ${e instanceof Error ? e.message : String(e)}`);
+      result.errors.push(`${path} contains invalid JSON: ${message(e)}`);
     }
   }
-  if (options.skipSchema || parsed.length === 0) return errors;
+  if (options.skipSchema || parsed.length === 0) return result;
 
-  let schema: unknown;
-  try {
-    schema = await (options.fetchSchema ?? fetchClaudeSettingsSchema)();
-  } catch (e) {
-    errors.push(
-      `could not fetch the settings schema from ${CLAUDE_SETTINGS_SCHEMA_URL}: ` +
-        `${e instanceof Error ? e.message : String(e)} (pass ${SKIP_SETTINGS_SCHEMA_FLAG} to launch without it)`,
-    );
-    return errors;
+  const versionResult = options.claudeVersion();
+  const claudeVersion = 'version' in versionResult ? versionResult.version : undefined;
+  if ('unknown' in versionResult) result.claudeVersionUnknown = versionResult.unknown;
+
+  let validate: ValidateFunction | undefined;
+  if (claudeVersion !== undefined) {
+    const cached = readCachedSchema(options.cachePath, claudeVersion);
+    if (cached !== undefined) {
+      try {
+        validate = compileSettingsValidator(applySchemaOverlay(cached));
+        result.schemaSource = { kind: 'cached', claudeVersion };
+      } catch {
+        // A cached schema the current overlay can't patch is a miss.
+      }
+    }
   }
 
-  let validate: ValidateFunction;
-  try {
-    validate = compileSettingsValidator(applySchemaOverlay(schema));
-  } catch (e) {
-    errors.push(`${e instanceof Error ? e.message : String(e)} (pass ${SKIP_SETTINGS_SCHEMA_FLAG} to launch without it)`);
-    return errors;
+  if (validate === undefined) {
+    let schema: unknown;
+    try {
+      schema = await (options.fetchSchema ?? fetchClaudeSettingsSchema)();
+    } catch (e) {
+      result.errors.push(
+        `could not fetch the settings schema from ${CLAUDE_SETTINGS_SCHEMA_URL}: ` +
+          `${message(e)} (pass ${SKIP_SETTINGS_SCHEMA_FLAG} to launch without it)`,
+      );
+      return result;
+    }
+    try {
+      validate = compileSettingsValidator(applySchemaOverlay(schema));
+    } catch (e) {
+      result.errors.push(`${message(e)} (pass ${SKIP_SETTINGS_SCHEMA_FLAG} to launch without it)`);
+      return result;
+    }
+    if (claudeVersion === undefined) {
+      result.schemaSource = { kind: 'live' };
+    } else {
+      result.schemaSource = { kind: 'fetched', claudeVersion };
+      try {
+        writeCachedSchema(options.cachePath, claudeVersion, schema);
+      } catch (e) {
+        result.warnings.push(
+          `could not cache the settings schema in ${options.cachePath}: ${message(e)} (it will be fetched again next launch)`,
+        );
+      }
+    }
   }
+
   for (const { path, value } of parsed) {
     if (validate(value)) continue;
-    for (const e of validate.errors ?? []) errors.push(formatSchemaError(path, e));
+    for (const e of validate.errors ?? []) result.errors.push(formatSchemaError(path, e));
   }
-  return errors;
+  return result;
+}
+
+function describeSchemaSource(source: SchemaSource | undefined): string {
+  switch (source?.kind) {
+    case 'cached':
+      return ` (cached for Claude ${source.claudeVersion})`;
+    case 'fetched':
+      return ` (fetched for Claude ${source.claudeVersion})`;
+    case 'live':
+      return ' (fetched live, Claude version unknown)';
+    case undefined:
+      return '';
+  }
 }
 
 export async function verifyClaudeSettingsOrExit(
@@ -106,15 +184,25 @@ export async function verifyClaudeSettingsOrExit(
   skipSchema: boolean,
   log: (msg: string) => void,
 ): Promise<void> {
-  const errors = await validateClaudeSettingsFiles(paths, { skipSchema });
-  if (errors.length === 0) {
+  const result = await validateClaudeSettingsFiles(paths, {
+    skipSchema,
+    claudeVersion: detectClaudeVersion,
+    cachePath: claudeSettingsSchemaCachePath(),
+  });
+  if (result.claudeVersionUnknown !== undefined) {
+    log(chalk.bold.blue('INFO:') + ` ${result.claudeVersionUnknown} — fetching the settings schema without the cache`);
+  }
+  for (const w of result.warnings) log(chalk.bold.yellow('WARNING:') + ` ${w}`);
+  if (result.errors.length === 0) {
     log(
       chalk.bold.green('OK:') +
-        (skipSchema ? ` settings JSON syntax valid (schema check skipped via ${SKIP_SETTINGS_SCHEMA_FLAG})` : ' settings valid against schema'),
+        (skipSchema
+          ? ` settings JSON syntax valid (schema check skipped via ${SKIP_SETTINGS_SCHEMA_FLAG})`
+          : ` settings valid against schema${describeSchemaSource(result.schemaSource)}`),
     );
     return;
   }
-  for (const e of errors) log(chalk.bold.red('ERROR:') + ` ${e}`);
+  for (const e of result.errors) log(chalk.bold.red('ERROR:') + ` ${e}`);
   log('Claude Code silently ignores malformed settings — fix them before launching.');
   if (!skipSchema) log(`To launch anyway, pass ${SKIP_SETTINGS_SCHEMA_FLAG} (syntax is still checked).`);
   process.exit(1);
