@@ -33,12 +33,50 @@ export interface UserSettings {
    * written.
    */
   defaultClaudeModel?: string;
+  /**
+   * Dockerfile sbx-claude-code builds the sandbox image from when the project
+   * has no `sbx/Dockerfile` of its own (`~` expanded). Unset means the
+   * repository's minimal default.
+   */
+  sbxDockerfile?: string;
+  /**
+   * Hosts sbx-claude-code adds to sbx's machine-wide network policy on every
+   * launch (`sbx policy allow network`), next to `localhost`. Exact hosts,
+   * `*.` wildcards and `host:port`, as sbx accepts them.
+   */
+  sbxNetworkAllow?: string[];
+  /**
+   * `~/...` files sbx-claude-code copies into the sandbox on every launch, to
+   * the same `~`-relative path there (e.g. a statusLine script).
+   */
+  sbxCopyFiles?: string[];
+  /**
+   * Shell command run on the host for every Claude Code hook event the
+   * sandbox reports through the notification relay, with the hook's JSON on
+   * stdin. Unset means sandboxes get no notification hooks.
+   */
+  sbxNotifyCommand?: string;
 }
 
 const DEFAULTS: UserSettings = { checkRtk: false };
 
 // Keys tolerated without an error but carrying no meaning for us.
 const IGNORED_KEYS = new Set(['$schema']);
+
+const KNOWN_KEYS = [
+  'checkRtk',
+  'claudeFragmentsDir',
+  'defaultClaudeModel',
+  'sbxCopyFiles',
+  'sbxDockerfile',
+  'sbxNetworkAllow',
+  'sbxNotifyCommand',
+  'sbxSymlinkScanExcludeDirs',
+];
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((v) => typeof v === 'string' && v.trim() !== '');
+}
 
 export function userSettingsPath(
   env: NodeJS.ProcessEnv = process.env,
@@ -87,7 +125,7 @@ export function parseUserSettings(content: string): ParsedUserSettings {
       }
       settings.claudeFragmentsDir = value;
     } else if (key === 'sbxSymlinkScanExcludeDirs') {
-      if (!Array.isArray(value) || !value.every((v) => typeof v === 'string' && v.trim() !== '')) {
+      if (!isStringArray(value)) {
         errors.push(`"sbxSymlinkScanExcludeDirs" must be an array of non-empty strings, got ${JSON.stringify(value)}`);
         continue;
       }
@@ -98,10 +136,28 @@ export function parseUserSettings(content: string): ParsedUserSettings {
         continue;
       }
       settings.defaultClaudeModel = value;
+    } else if (key === 'sbxDockerfile' || key === 'sbxNotifyCommand') {
+      if (typeof value !== 'string' || value.trim() === '') {
+        errors.push(`"${key}" must be a non-empty string, got ${JSON.stringify(value)}`);
+        continue;
+      }
+      settings[key] = value;
+    } else if (key === 'sbxNetworkAllow') {
+      if (!isStringArray(value)) {
+        errors.push(`"sbxNetworkAllow" must be an array of non-empty strings, got ${JSON.stringify(value)}`);
+        continue;
+      }
+      settings.sbxNetworkAllow = value;
+    } else if (key === 'sbxCopyFiles') {
+      if (!isStringArray(value) || !value.every((v) => v.startsWith('~/'))) {
+        errors.push(`"sbxCopyFiles" must be an array of paths starting with "~/", got ${JSON.stringify(value)}`);
+        continue;
+      }
+      settings.sbxCopyFiles = value;
     } else if (!IGNORED_KEYS.has(key)) {
       errors.push(
         'unrecognized key "' + key + '" — check for typos ' +
-        '(known keys: checkRtk, claudeFragmentsDir, defaultClaudeModel, sbxSymlinkScanExcludeDirs)',
+        `(known keys: ${KNOWN_KEYS.join(', ')})`,
       );
     }
   }

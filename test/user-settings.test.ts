@@ -111,6 +111,36 @@ describe('parseUserSettings', () => {
     }
   });
 
+  test('reads the sbx-claude-code keys', () => {
+    const r = parseUserSettings(JSON.stringify({
+      sbxDockerfile: '~/sbx/Dockerfile',
+      sbxNetworkAllow: ['*.npmjs.org', 'github.com'],
+      sbxCopyFiles: ['~/shared-work/claude/statusline.ts'],
+      sbxNotifyCommand: 'bash ~/.claude/hooks/notify.sh',
+    }));
+    expect(r.errors).toEqual([]);
+    expect(r.settings).toMatchObject({
+      sbxDockerfile: '~/sbx/Dockerfile',
+      sbxNetworkAllow: ['*.npmjs.org', 'github.com'],
+      sbxCopyFiles: ['~/shared-work/claude/statusline.ts'],
+      sbxNotifyCommand: 'bash ~/.claude/hooks/notify.sh',
+    });
+  });
+
+  test('sbxCopyFiles entries must start with ~/', () => {
+    for (const value of [['/home/me/x'], ['x'], '~/x']) {
+      const r = parseUserSettings(JSON.stringify({ sbxCopyFiles: value }));
+      expect(r.errors).toHaveLength(1);
+      expect(r.errors[0]).toContain('"sbxCopyFiles" must be an array of paths starting with "~/"');
+    }
+  });
+
+  test('empty sbxDockerfile, sbxNotifyCommand or sbxNetworkAllow entries are errors', () => {
+    expect(parseUserSettings('{"sbxDockerfile": ""}').errors).toHaveLength(1);
+    expect(parseUserSettings('{"sbxNotifyCommand": 3}').errors).toHaveLength(1);
+    expect(parseUserSettings('{"sbxNetworkAllow": ["ok", ""]}').errors).toHaveLength(1);
+  });
+
   test('$schema is tolerated silently', () => {
     const r = parseUserSettings('{"$schema": "x", "checkRtk": true}');
     expect(r.errors).toEqual([]);

@@ -1,0 +1,177 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseArgs } from '../src/commands/sbx-claude-code.js';
+import { launchLogEntries, resetLaunchLog } from '../src/launch-log.js';
+import { hostPorts } from '../src/sbx/host-ports.js';
+import { resolveHomeCopies } from '../src/sbx/lifecycle/copy.js';
+import { staleReasons } from '../src/sbx/lifecycle/lifecycle.js';
+import { DEFAULT_DOCKERFILE, DEFAULT_IMAGE, resolveDockerfile, sandboxNameFor } from '../src/sbx/lifecycle/project.js';
+import { recreateKey } from '../src/sbx/lifecycle/recreate-prompt.js';
+import { ok, runSteps, stage, step, warn } from '../src/sbx/lifecycle/stage-log.js';
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'sbx-lifecycle-'));
+  dirs.push(dir);
+  return dir;
+}
+
+describe('hostPorts', () => {
+  test('gives every account its own block of three ports', () => {
+    expect(hostPorts(1004)).toEqual({ hub: 23012, voice: 23013, relay: 23014 });
+    const next = hostPorts(1005);
+    expect(next.hub).toBe(hostPorts(1004).relay + 1);
+  });
+
+  test('stays below 65536 for any uid', () => {
+    expect(hostPorts(9999).relay).toBeLessThan(65536);
+    expect(hostPorts(19999)).toEqual(hostPorts(9999));
+  });
+});
+
+describe('sandboxNameFor', () => {
+  test('names the sandbox after the folder plus a hash of the full path', () => {
+    const name = sandboxNameFor('/home/me/workspace/My App');
+    expect(name).toMatch(/^claude-my-app-[0-9a-f]{6}$/);
+    expect(sandboxNameFor('/other/place/My App')).not.toBe(name);
+  });
+
+  test('stays within sbx limits for long folder names', () => {
+    const name = sandboxNameFor(`/x/${'a'.repeat(100)}`);
+    expect(name.length).toBeLessThanOrEqual(63);
+    expect(name).toMatch(/^[a-z0-9-]+$/);
+  });
+});
+
+describe('resolveDockerfile', () => {
+  test("the project's own sbx/Dockerfile wins", () => {
+    const root = tempDir();
+    mkdirSync(join(root, 'sbx'));
+    writeFileSync(join(root, 'sbx', 'Dockerfile'), 'FROM safe-agent-cli/default:latest\n');
+    const user = join(tempDir(), 'Dockerfile');
+    writeFileSync(user, 'FROM x\n');
+    const resolved = resolveDockerfile(root, user);
+    expect(resolved.tier).toBe('project');
+    expect(resolved.image).toMatch(/^safe-agent-cli\/project-[0-9a-f]{8}:latest$/);
+  });
+
+  test("then the user's sbxDockerfile, with ~ expanded", () => {
+    const home = tempDir();
+    writeFileSync(join(home, 'Dockerfile'), 'FROM x\n');
+    const resolved = resolveDockerfile(tempDir(), '~/Dockerfile', home);
+    expect(resolved).toMatchObject({ tier: 'user', dockerfile: join(home, 'Dockerfile') });
+  });
+
+  test('a missing sbxDockerfile is an error', () => {
+    expect(() => resolveDockerfile(tempDir(), '/nonexistent/Dockerfile')).toThrow('does not exist');
+  });
+
+  test('otherwise the built-in default', () => {
+    expect(resolveDockerfile(tempDir(), undefined)).toEqual({ tier: 'default', dockerfile: DEFAULT_DOCKERFILE, image: DEFAULT_IMAGE });
+  });
+});
+
+describe('staleReasons', () => {
+  const mounts = ['/p', '/h/.claude/hooks:ro'];
+
+  test('nothing when image and mounts match the record', () => {
+    expect(staleReasons({ dockerfileHash: 'a', mounts }, 'a', mounts)).toEqual([]);
+  });
+
+  test('a missing record is a reason', () => {
+    expect(staleReasons(undefined, 'a', mounts)).toHaveLength(1);
+  });
+
+  test('names a changed image and each added or removed mount', () => {
+    const reasons = staleReasons({ dockerfileHash: 'a', mounts }, 'b', ['/p', '/h/shared/hooks:ro']);
+    expect(reasons).toHaveLength(2);
+    expect(reasons[1]).toContain('+/h/shared/hooks:ro');
+    expect(reasons[1]).toContain('-/h/.claude/hooks:ro');
+  });
+});
+
+describe('resolveHomeCopies', () => {
+  test('resolves a file below the home folder, following a symlink to the real file', () => {
+    const home = tempDir();
+    mkdirSync(join(home, 'real'));
+    writeFileSync(join(home, 'real', 'statusline.ts'), '');
+    symlinkSync(join(home, 'real', 'statusline.ts'), join(home, 'link.ts'));
+    expect(resolveHomeCopies(['~/link.ts'], home)).toEqual([{ rel: 'link.ts', hostPath: join(home, 'real', 'statusline.ts') }]);
+  });
+
+  test('rejects a missing file, a folder and a path leaving the home folder', () => {
+    const home = tempDir();
+    mkdirSync(join(home, 'dir'));
+    expect(() => resolveHomeCopies(['~/missing'], home)).toThrow('does not exist');
+    expect(() => resolveHomeCopies(['~/dir'], home)).toThrow('folder');
+    expect(() => resolveHomeCopies(['~/../etc/passwd'], home)).toThrow('inside the home folder');
+  });
+});
+
+describe('recreateKey', () => {
+  test('only y recreates; n keeps; Esc and Ctrl+C abort; Enter does nothing', () => {
+    expect(recreateKey('y', {})).toBe('recreate');
+    expect(recreateKey('n', {})).toBe('keep');
+    expect(recreateKey('', { escape: true })).toBe('abort');
+    expect(recreateKey('c', { ctrl: true })).toBe('abort');
+    expect(recreateKey('', { return: true })).toBeUndefined();
+  });
+});
+
+describe('parseArgs', () => {
+  test('launches by default and passes everything after -- to claude', () => {
+    expect(parseArgs(['--skip-update', '--', '--continue', '--', 'x'])).toEqual({
+      command: 'launch',
+      skipSettingsSchema: false,
+      skipUpdate: true,
+      claudeArgs: ['--continue', '--', 'x'],
+    });
+  });
+
+  test('shell is a subcommand only in first position', () => {
+    expect(parseArgs(['shell', '--skip-settings-schema'])).toMatchObject({ command: 'shell', skipSettingsSchema: true });
+    expect(() => parseArgs(['--skip-update', 'shell'])).toThrow('unrecognized argument: shell');
+  });
+
+  test('rejects unknown switches', () => {
+    expect(() => parseArgs(['--clone'])).toThrow('unrecognized argument: --clone');
+  });
+});
+
+describe('stage log', () => {
+  test('tags lines with stage and step after the level prefix, and closes each with its duration', async () => {
+    resetLaunchLog();
+    await stage('setup', () =>
+      runSteps([
+        ['copies', async () => ok('copied')],
+        ['voice', async () => warn('no rec')],
+      ]),
+    );
+    const lines = launchLogEntries().map((e) => `${e.level} ${e.text}`);
+    expect(lines).toContain('ok OK: [setup/copies] copied');
+    expect(lines).toContain('warning WARNING: [setup/voice] no rec');
+    expect(lines.some((l) => /^info INFO: \[setup\] done in \d+\.\ds$/.test(l))).toBe(true);
+    resetLaunchLog();
+  });
+
+  test('runs every step before rethrowing the first failure', async () => {
+    resetLaunchLog();
+    let finished = false;
+    const run = stage('setup', () =>
+      runSteps([
+        ['fails', async () => { throw new Error('boom'); }],
+        ['slow', async () => { await new Promise((r) => setTimeout(r, 20)); finished = true; }],
+      ]),
+    );
+    await expect(run).rejects.toThrow('boom');
+    expect(finished).toBe(true);
+    await step('outside', async () => undefined);
+    resetLaunchLog();
+  });
+});
