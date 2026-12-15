@@ -1,76 +1,56 @@
 import { describe, expect, test } from 'bun:test';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PassThrough } from 'node:stream';
-import { resolveSandboxName, runGenericScriptCaptured } from '../src/sbx/generic-script.js';
+import { genericScriptArgs, requireGenericScript, runGenericScript } from '../src/sbx/generic-script.js';
 
-function scriptPrinting(stdout: string): string {
+function withScript(body: (dir: string) => string, run: (scriptPath: string, dir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), 'generic-script-test-'));
-  const payloadPath = join(dir, 'payload.txt');
-  writeFileSync(payloadPath, stdout);
-  const scriptPath = join(dir, 'script.sh');
-  writeFileSync(scriptPath, `#!/usr/bin/env bash\ncat ${JSON.stringify(payloadPath)}\n`, { mode: 0o755 });
-  return scriptPath;
+  try {
+    const scriptPath = join(dir, 'script.sh');
+    writeFileSync(scriptPath, `#!/usr/bin/env bash\n${body(dir)}`, { mode: 0o755 });
+    run(scriptPath, dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
-describe('resolveSandboxName', () => {
-  test('returns the plain name when it is the only line', () => {
-    const path = scriptPrinting('claude-student-progress\n');
-    expect(resolveSandboxName(path)).toBe('claude-student-progress');
+describe('requireGenericScript', () => {
+  test('a missing flag is an error', () => {
+    expect(() => requireGenericScript(undefined)).toThrow('--generic-script <path> is required');
   });
 
-  test('takes the last non-empty line when a wrapper logs to stdout first', () => {
-    const path = scriptPrinting(
-      '>> project wrapper detected (/path/to/claude.sh) — delegating to it...\nclaude-student-progress\n',
-    );
-    expect(resolveSandboxName(path)).toBe('claude-student-progress');
-  });
-
-  test('throws when the script prints nothing', () => {
-    const path = scriptPrinting('');
-    expect(() => resolveSandboxName(path)).toThrow('printed no output');
+  test('a path that does not exist is an error', () => {
+    expect(() => requireGenericScript('/does/not/exist/claude-generic.sh')).toThrow('does not exist');
   });
 });
 
-function scriptRunning(body: string): string {
-  const dir = mkdtempSync(join(tmpdir(), 'generic-script-test-'));
-  const scriptPath = join(dir, 'script.sh');
-  writeFileSync(scriptPath, `#!/usr/bin/env bash\n${body}`, { mode: 0o755 });
-  return scriptPath;
-}
-
-function collector(): { stream: PassThrough; text: () => string } {
-  const stream = new PassThrough();
-  const chunks: Buffer[] = [];
-  stream.on('data', (chunk: Buffer) => chunks.push(chunk));
-  return { stream, text: () => Buffer.concat(chunks).toString('utf8') };
-}
-
-describe('runGenericScriptCaptured', () => {
-  test('returns stdout and stderr in order', async () => {
-    const path = scriptRunning('echo one\necho two >&2\necho three\n');
-    const echo = collector();
-    expect(await runGenericScriptCaptured(path, ['build'], echo.stream)).toBe('one\ntwo\nthree\n');
+describe('genericScriptArgs', () => {
+  test('the launch command comes first, verbatim, followed by the --copy switches', () => {
+    expect(genericScriptArgs(['run', '--voice'], ['--copy', '/home/u/.secrets/env', '--copy', '/home/u/b c']))
+      .toEqual(['run', '--voice', '--copy', '/home/u/.secrets/env', '--copy', '/home/u/b c']);
   });
 
-  test('echoes the output while capturing it', async () => {
-    const path = scriptRunning('echo out\nprintf "Recreate the sandbox now? [y/N] " >&2\n');
-    const echo = collector();
-    await runGenericScriptCaptured(path, ['build'], echo.stream);
-    expect(echo.text()).toBe('out\nRecreate the sandbox now? [y/N] ');
+  test('without approved symlinks it is the launch command alone', () => {
+    expect(genericScriptArgs(['run'], [])).toEqual(['run']);
   });
+});
 
-  test('passes its arguments through', async () => {
-    const path = scriptRunning('printf "%s|" "$@"\n');
-    const echo = collector();
-    expect(await runGenericScriptCaptured(path, ['build', '--bind-mount', '/a b'], echo.stream)).toBe('build|--bind-mount|/a b|');
-  });
+describe('runGenericScript', () => {
+  test('runs the script directly and passes every argument through unchanged', () =>
+    withScript(
+      (dir) => `printf "%s|" "$@" > ${JSON.stringify(join(dir, 'argv'))}\n`,
+      (scriptPath, dir) => {
+        runGenericScript(scriptPath, ['run', '--copy', '/home/u/a b']);
+        expect(readFileSync(join(dir, 'argv'), 'utf8')).toBe('run|--copy|/home/u/a b|');
+      },
+    ));
 
-  test('rejects on a non-zero exit', async () => {
-    const path = scriptRunning('echo nope\nexit 3\n');
-    const echo = collector();
-    await expect(runGenericScriptCaptured(path, ['build'], echo.stream)).rejects.toThrow('exited with code 3');
-    expect(echo.text()).toBe('nope\n');
-  });
+  test('a non-zero exit is an error', () =>
+    withScript(
+      () => 'exit 3\n',
+      (scriptPath) => {
+        expect(() => runGenericScript(scriptPath, ['run'])).toThrow('exited with code 3');
+      },
+    ));
 });

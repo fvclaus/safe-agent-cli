@@ -181,8 +181,8 @@ function renderFragment(source: 'user' | 'built-in', fragment: Fragment): string
   return renderSection(`fragment: ${source}/${basename(fragment.path)}`, fragment.body);
 }
 
-// Files pushed in via `sbx cp` for a project symlink whose target is a host
-// file (see symlink-copy.ts) are one-way, per-launch copies — edits made
+// Files the generic script copies in (`--copy`) for a project symlink whose
+// target is a host file (see sbx/symlink-copies.ts) are one-way, per-launch copies — edits made
 // inside the sandbox are silently overwritten on the next launch. This tells
 // the agent that up front rather than leaving it to discover the hard way.
 function renderSymlinkCopyNotice(paths: string[]): string {

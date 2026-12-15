@@ -2,8 +2,7 @@ import React, { useState } from 'react';
 import { Box, Text, render, useApp, useInput, type Key } from 'ink';
 import { homedir } from 'node:os';
 import { relative, sep } from 'node:path';
-import type { SymlinkMountCandidate } from './symlink-scan.js';
-import type { SymlinkTargetKind } from './symlink-mounts.js';
+import type { SymlinkCandidate } from './symlink-scan.js';
 
 // One checklist for every not-yet-approved symlink, instead of a [y/N]
 // question per symlink. Everything starts unchecked, so an accidental Enter
@@ -66,14 +65,12 @@ export function checklistKey(state: ChecklistState, input: string, key: Partial<
 }
 
 interface ChecklistProps {
-  sandboxName: string;
   projectRoot: string;
-  candidates: SymlinkMountCandidate[];
-  kinds: SymlinkTargetKind[];
+  candidates: SymlinkCandidate[];
   onDone: (outcome: ChecklistOutcome) => void;
 }
 
-const SymlinkChecklist: React.FC<ChecklistProps> = ({ sandboxName, projectRoot, candidates, kinds, onDone }) => {
+const SymlinkChecklist: React.FC<ChecklistProps> = ({ projectRoot, candidates, onDone }) => {
   const { exit } = useApp();
   const [state, setState] = useState(() => initialChecklistState(candidates.length));
 
@@ -90,20 +87,20 @@ const SymlinkChecklist: React.FC<ChecklistProps> = ({ sandboxName, projectRoot, 
   return (
     <Box flexDirection="column" gap={1}>
       <Text bold color="cyan">
-        Sandbox '{sandboxName}': project symlinks pointing outside the project dir
+        Project symlinks pointing outside the project dir
       </Text>
       <Text dimColor>Project: {tildePath(projectRoot)}</Text>
       <Box flexDirection="column">
         {candidates.map((candidate, i) => (
           <Text key={candidate.source} {...(i === state.cursor && { color: 'cyan' })}>
-            {i === state.cursor ? '›' : ' '} {state.checked[i] ? '[x]' : '[ ]'} {displayPath(candidate.source, projectRoot)} → {displayPath(candidate.target, projectRoot)}{' '}
-            <Text dimColor>{kinds[i] === 'directory' ? '[dir · live mount]' : '[file · copied in]'}</Text>
+            {i === state.cursor ? '›' : ' '} {state.checked[i] ? '[x]' : '[ ]'} {displayPath(candidate.source, projectRoot)} → {displayPath(candidate.target, projectRoot)}
           </Text>
         ))}
       </Box>
       <Text dimColor>
-        Checked paths become visible inside the sandbox so the symlinks resolve. A directory is bind-mounted
-        (edits sync both ways); a file is copied in at every launch (one-way, sandbox edits are overwritten).
+        Checked files are copied into the sandbox at the same path on every launch, so the symlinks resolve
+        there. The copy is one-way: edits inside the sandbox are overwritten, and the file stays in the sandbox
+        until it is recreated.
       </Text>
       <Text dimColor>↑/↓ move · Space toggle · a all/none · Enter confirm · Esc decline all · Ctrl+C abort</Text>
     </Box>
@@ -111,18 +108,14 @@ const SymlinkChecklist: React.FC<ChecklistProps> = ({ sandboxName, projectRoot, 
 };
 
 export async function promptSymlinkChecklist(
-  sandboxName: string,
   projectRoot: string,
-  candidates: SymlinkMountCandidate[],
-  kinds: SymlinkTargetKind[],
+  candidates: SymlinkCandidate[],
 ): Promise<ChecklistOutcome> {
   let outcome: ChecklistOutcome = null;
   const { waitUntilExit } = render(
     <SymlinkChecklist
-      sandboxName={sandboxName}
       projectRoot={projectRoot}
       candidates={candidates}
-      kinds={kinds}
       onDone={(o) => { outcome = o; }}
     />,
     { exitOnCtrlC: false },

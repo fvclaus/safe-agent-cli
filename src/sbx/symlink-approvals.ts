@@ -1,25 +1,32 @@
 import { rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { loadLocalState, writeLocalStateKey } from '../local-state.js';
+import { loadLocalState, removeLocalStateKeys, writeLocalStateKey } from '../local-state.js';
 
-// Bind-mounting a symlink's target into the sandbox (see symlink-mounts.ts)
+// Copying a symlink's target into the sandbox (see symlink-copies.ts)
 // deliberately punches a hole in sbx's filesystem isolation — the sandbox
-// gets to see a real host path outside the project dir. That's opt-in: the
-// user is asked once per (sandbox, symlink source, resolved target) triple,
+// gets a real host file from outside the project dir. That's opt-in: the
+// user is asked once per (project, symlink source, resolved target) triple,
 // and the approval is remembered so they aren't re-asked on every launch.
 // Keying on the target too (not just the source path) means a rotated or
 // redirected symlink — a materially different exposure — always re-prompts
 // rather than silently inheriting an old approval.
 //
+// Approvals belong to the project, not to a sandbox: the project's symlinks
+// decide what is exposed, and every sandbox of the project (plain or
+// `--clone`) mounts the same project dir.
+//
 // Approvals are machine-local state, kept under one key of the local state
 // file (see local-state.ts).
 
-export const SYMLINK_APPROVALS_KEY = 'sbxSymlinkApprovals';
+export const SYMLINK_APPROVALS_KEY = 'sbxProjectSymlinkApprovals';
+
+/** Approvals keyed by sandbox name, no longer read: dropped without carrying them over. */
+const OBSOLETE_SYMLINK_APPROVALS_KEYS = ['sbxSymlinkApprovals'];
 
 export interface SymlinkApprovalStore {
   /** The local state file holding the approvals. */
   path: string;
-  /** sandboxName -> symlink source path -> approved resolved target path. */
+  /** projectRoot -> symlink source path -> approved resolved target path. */
   data: Record<string, Record<string, string>>;
 }
 
@@ -29,15 +36,20 @@ export interface LoadedSymlinkApprovals {
   warning?: string;
 }
 
-// TODO: remove soon. Deletes the approvals file used before approvals moved
-// into the local state file; its approvals are not carried over.
-function removeLegacySymlinkApprovals(statePath: string): void {
+/**
+ * Drops approvals of earlier versions without carrying them over: the
+ * separate approvals file used before approvals moved into the local state
+ * file, and the state key that kept them per sandbox name.
+ */
+function removeObsoleteSymlinkApprovals(statePath: string): string | undefined {
   rmSync(join(dirname(statePath), 'sbx-symlink-approvals.json'), { force: true });
+  return removeLocalStateKeys(statePath, OBSOLETE_SYMLINK_APPROVALS_KEYS);
 }
 
 export function loadSymlinkApprovals(statePath: string): LoadedSymlinkApprovals {
-  removeLegacySymlinkApprovals(statePath);
-  const { state, warning } = loadLocalState(statePath);
+  const removalWarning = removeObsoleteSymlinkApprovals(statePath);
+  const { state, warning: loadWarning } = loadLocalState(statePath);
+  const warning = removalWarning ?? loadWarning;
   const raw = state[SYMLINK_APPROVALS_KEY];
   const data = raw !== null && typeof raw === 'object' && !Array.isArray(raw)
     ? raw as Record<string, Record<string, string>>
@@ -47,20 +59,20 @@ export function loadSymlinkApprovals(statePath: string): LoadedSymlinkApprovals 
 
 export function isSymlinkApproved(
   store: SymlinkApprovalStore,
-  sandboxName: string,
+  projectRoot: string,
   source: string,
   target: string,
 ): boolean {
-  return store.data[sandboxName]?.[source] === target;
+  return store.data[projectRoot]?.[source] === target;
 }
 
 export function recordSymlinkApproval(
   store: SymlinkApprovalStore,
-  sandboxName: string,
+  projectRoot: string,
   source: string,
   target: string,
 ): void {
-  (store.data[sandboxName] ??= {})[source] = target;
+  (store.data[projectRoot] ??= {})[source] = target;
 }
 
 /** Returns a warning if the local state file had become malformed and was moved aside. */

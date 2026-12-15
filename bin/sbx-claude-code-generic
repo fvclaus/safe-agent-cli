@@ -6,4 +6,4 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 
 # bun strips the first `--` after the script path; pass one explicitly so a
 # user-supplied leading `--` (the agent-args separator) survives.
-exec bun --no-env-file "${REPO_ROOT}/src/commands/sbx-claude-code.ts" -- "$@"
+exec bun --no-env-file "${REPO_ROOT}/src/commands/sbx-claude-code-generic.ts" -- "$@"

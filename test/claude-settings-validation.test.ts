@@ -83,15 +83,6 @@ describe('validateClaudeSettingsFiles', () => {
     expect(errors.some(e => e.includes('/sandbox/enabled'))).toBe(true);
   });
 
-  test('a partial settings-sbx.json declaring only hooks passes', async () => {
-    const paths = writeFiles({
-      'settings-sbx.json': JSON.stringify({
-        hooks: { Stop: [{ hooks: [{ type: 'command', command: 'curl -s http://host.docker.internal:9999/' }] }] },
-      }),
-    });
-    expect((await validateClaudeSettingsFiles(paths, options())).errors).toEqual([]);
-  });
-
   test('reports invalid JSON without fetching the schema when every file is broken', async () => {
     const paths = writeFiles({ 'settings.json': '{ not json' });
     const fetcher = countingFetcher();
