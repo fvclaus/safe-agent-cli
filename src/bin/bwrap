@@ -1,11 +1,11 @@
 #!/usr/bin/env bun
 /**
  * bwrap shim — intercepts Claude Code's sandbox invocations before they reach the
- * real bwrap. Claude Code runs it through the managed `sandbox.bwrapPath` (see
- * src/managed-bwrap-path.ts), which covers every Claude Code session on the
- * machine. Only a session safe-agent-cli launched sets REAL_BWRAP (see
- * src/adapters/claude-code.ts); in any other the shim passes the arguments
- * through to the genuine bwrap unchanged.
+ * real bwrap. Claude Code runs it through a root-owned stub whose folder
+ * safe-agent-cli puts first on PATH for the sessions it launches (see
+ * src/bwrap-stub.ts). Those sessions also set REAL_BWRAP (see
+ * src/adapters/claude-code.ts); a process that reaches the shim without it gets
+ * the arguments passed through to the genuine bwrap unchanged.
  *
  * This file is the thin I/O layer: it reads argv/env, probes the filesystem, and
  * execs the real bwrap. All argument-transformation logic lives in (and is
@@ -25,12 +25,9 @@
  * git-sandboxed (a built-in helper the agent can call) needs no wiring here:
  * it lives directly in this same directory, which is already on PATH and
  * already bind-mounted (this whole repo is) — see buildSpawnEnv in
- * src/adapters/claude-code.ts. An earlier version of this file bind-mounted
- * a separate tools/ directory and injected a --setenv PATH for it, but
- * Claude Code re-sources a frozen shell-snapshot PATH inside every sandboxed
- * command, which clobbers any PATH bwrap itself is told to set — so that
- * approach never actually worked. Living inside the already-on-PATH src/bin
- * sidesteps the problem entirely.
+ * src/adapters/claude-code.ts. A PATH set through bwrap's --setenv would not
+ * reach it: Claude Code re-sources a frozen shell-snapshot PATH inside every
+ * sandboxed command.
  */
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, statSync } from 'node:fs';

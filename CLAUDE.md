@@ -20,13 +20,17 @@ MUST use **bun** for all package management and script execution. NEVER use npm,
   Owns GCP CLI flags and GCP impersonation setup.
 - [src/adapters/claude-code.ts](src/adapters/claude-code.ts)
   Owns Claude-specific behavior such as `.claude/settings*.json` handling, `bwrap` wiring, and Claude launch args.
-- [src/managed-bwrap-path.ts](src/managed-bwrap-path.ts)
-  Claude Code runs a `bwrap` from PATH only out of a root-only folder, so it reaches the `src/bin/bwrap` shim
-  solely through the managed setting `sandbox.bwrapPath` (`/etc/claude-code/managed-settings.json` and
-  `managed-settings.d/*.json`). Every `safe-claude-code` launch stops with an `ERROR:` and the `sudo` commands
-  for a drop-in unless every managed document that sets it points at this checkout's shim and all of them
-  parse. The setting covers every Claude Code session on the machine, so the shim rewrites only when
-  `REAL_BWRAP` is set, which the adapter does for its own sessions; otherwise it passes the arguments through.
+- [src/bwrap-stub.ts](src/bwrap-stub.ts)
+  Claude Code runs the first `bwrap` on PATH that only root can change (the file and every folder up to `/`
+  root-owned, writable by nobody else), so it reaches the `src/bin/bwrap` shim through a root-owned stub,
+  `/opt/safe-agent-cli/<checkout path>/bwrap`, that execs it. The adapter puts the stub's folder first on PATH
+  for its own sessions only; nothing else on the machine runs it. Every `safe-claude-code` launch stops with an
+  `ERROR:` and the `sudo` commands that install the stub unless it is root-only with the expected content, and
+  also while a managed settings document sets (or, unparseable, may set) `sandbox.bwrapPath`, which Claude Code
+  would run instead. Before that, the launch removes its own drop-in `managed-settings.d/safe-agent-cli.json`
+  with `sudo rm` when it holds `sandbox.bwrapPath` alone and a terminal is attached (any other document is left
+  alone and reported). The shim rewrites only when `REAL_BWRAP` is set, which the adapter does for its own
+  sessions; otherwise it passes the arguments through.
 - [src/real-bwrap.ts](src/real-bwrap.ts)
   The genuine `bwrap` is the first ELF binary named `bwrap` on PATH; a shim (any checkout's) is a script and is
   never taken for it, and the shim refuses to exec a `REAL_BWRAP` that is a script.

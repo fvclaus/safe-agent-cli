@@ -1,5 +1,5 @@
 import chalk from 'chalk';
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -15,7 +15,7 @@ import { loadUserSettings } from '../user-settings.js';
 import { expandHome, formatGenerateSummary, generateClaudeLocalMd, type MatchContext } from '../claude-fragments.js';
 import { isRtkHookInstalled, missingRtkWritePaths, rtkInitializationFailures } from '../rtk.js';
 import { resolveRealBwrap } from '../real-bwrap.js';
-import { verifyManagedBwrapPathOrExit } from '../managed-bwrap-path.js';
+import { bwrapStubDir, verifyBwrapStubOrExit } from '../bwrap-stub.js';
 
 // The bwrap shim and git-sandboxed, both run from here.
 const BIN_DIR = fileURLToPath(new URL('../bin/', import.meta.url)).replace(/\/$/, '');
@@ -336,7 +336,7 @@ export const claudeCodeAdapter: AgentAdapter = {
   ],
   prepareLaunch: async (context) => {
     updateClaudeCode(log, { skip: context.args.adapterFlags.has(SKIP_UPDATE_FLAG) });
-    verifyManagedBwrapPathOrExit(BWRAP_SHIM, log);
+    verifyBwrapStubOrExit(BWRAP_SHIM, log);
     await verifyClaudeSettingsOrExit(
       claudeSettingsPaths(),
       context.args.adapterFlags.has(SKIP_SETTINGS_SCHEMA_FLAG),
@@ -393,20 +393,23 @@ export const claudeCodeAdapter: AgentAdapter = {
       : []),
     ...context.args.rest,
   ],
-  // Claude Code runs the bwrap shim (src/bin/bwrap) through the managed
-  // sandbox.bwrapPath that prepareLaunch verified. REAL_BWRAP points the shim at
-  // the genuine bwrap and tells it the session is safe-agent-cli's: without it
-  // the shim passes the arguments through unchanged. git-sandboxed is found on
-  // PATH, which survives Claude Code's shell-snapshot re-sourcing inside each
-  // sandboxed command (that clobbers any PATH set via bwrap args, but not this
-  // one, since it is part of the snapshot's own captured PATH).
+  // Claude Code runs the bwrap shim (src/bin/bwrap) through the root-owned stub
+  // that prepareLaunch verified, because the stub's folder comes first on PATH.
+  // It precedes BIN_DIR, whose own bwrap Claude Code skips as user-writable but
+  // would take if its check of the PATH folders failed. REAL_BWRAP points the
+  // shim at the genuine bwrap and tells it the session is safe-agent-cli's:
+  // without it the shim passes the arguments through unchanged. git-sandboxed is
+  // found on PATH, which survives Claude Code's shell-snapshot re-sourcing inside
+  // each sandboxed command (that clobbers any PATH set via bwrap args, but not
+  // this one, since it is part of the snapshot's own captured PATH).
   buildSpawnEnv: (context) => {
     const realBwrap = resolveRealBwrap();
     chmodSync(BWRAP_SHIM, 0o755);
     chmodSync(join(BIN_DIR, 'git-sandboxed'), 0o755);
+    const stubDir = bwrapStubDir(realpathSync(BWRAP_SHIM));
 
     return {
-      PATH: `${BIN_DIR}:${process.env['PATH'] ?? ''}`,
+      PATH: `${stubDir}:${BIN_DIR}:${process.env['PATH'] ?? ''}`,
       REAL_BWRAP: realBwrap,
       ...(context.launchLogFile !== undefined && {
         [LAUNCH_LOG_ENV]: context.launchLogFile,

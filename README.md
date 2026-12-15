@@ -187,10 +187,10 @@ aborts when it is wrong. Fix it with `git remote set-head origin --auto`.
 Claude Code sandboxes every Bash command with `bwrap` (bubblewrap), building the
 argument list itself. Some of those defaults are hardcoded in the harness and
 cannot be changed through settings. This repo ships a shim at
-[`src/bin/bwrap`](src/bin/bwrap) — run by Claude Code through the managed
-`sandbox.bwrapPath` (see [Setup](#setup-the-managed-sandboxbwrappath) below), with
-`REAL_BWRAP` pointing at the genuine one — that rewrites the arguments on the way
-through to fix four problems. The pure rewriting logic lives in
+[`src/bin/bwrap`](src/bin/bwrap) — run by Claude Code through a root-owned stub
+(see [Setup](#setup-the-root-owned-bwrap-stub) below), with `REAL_BWRAP`
+pointing at the genuine one — that rewrites the arguments on the way through to
+fix four problems. The pure rewriting logic lives in
 [`src/bin/bwrap-transform.ts`](src/bin/bwrap-transform.ts) and is covered by unit
 tests.
 
@@ -264,30 +264,35 @@ tests.
    > on the next launch — a sandbox-escape vector. Whitelist only the paths you
    > actually need writable, and use `denyWrite` to re-protect sensitive subtrees.
 
-### Setup: the managed `sandbox.bwrapPath`
+### Setup: the root-owned `bwrap` stub
 
-Claude Code runs a `bwrap` found on `PATH` only from a folder that only root can
-change, so it never picks up the shim from this repo on its own. It runs the
-shim when the setting `sandbox.bwrapPath` points at it, and it honors that
-setting from managed settings alone. Write it once, as root, into a drop-in:
+Claude Code runs the first `bwrap` on `PATH` that only root can change: the file
+and every folder up to `/` must be owned by root and writable by nobody else. It
+skips the shim in this repo, so `safe-claude-code` reaches it through a
+root-owned stub, `/opt/safe-agent-cli/<checkout path>/bwrap`, a short script
+that execs this checkout's `src/bin/bwrap`. The adapter puts the stub's folder
+first on `PATH` for the sessions it launches only, so no other Claude Code
+session, yours or another user's, runs it.
 
-```bash
-sudo install -d -m 0755 /etc/claude-code/managed-settings.d
-echo '{"sandbox":{"bwrapPath":"<this repo>/src/bin/bwrap"}}' \
-  | sudo tee /etc/claude-code/managed-settings.d/safe-agent-cli.json >/dev/null
-```
+`safe-claude-code` checks the stub before every launch and stops when it is
+missing, differs from what this checkout expects, or is not root-only, printing
+the `sudo` commands that install it. Each checkout (e.g. a worktree you launch
+from) has its own stub. It also stops while a managed settings document sets
+`sandbox.bwrapPath`: Claude Code runs that one in place of any `bwrap` on `PATH`.
+Its own drop-in, `/etc/claude-code/managed-settings.d/safe-agent-cli.json`, it
+removes first with `sudo rm` (asking for your password if sudo needs it), as
+long as the file holds `sandbox.bwrapPath` alone; without a terminal it prints
+the command instead.
 
-`safe-claude-code` checks this before every launch and stops, printing these
-commands for its own checkout, when no managed settings document points
-`sandbox.bwrapPath` at the shim it runs from, or when another one points
-elsewhere.
+The stub only decides which file Claude Code starts; the shim it execs stays in
+this repo, editable without `sudo`, and runs outside the sandbox. Sandboxed
+commands can therefore change it in a session whose project is this repo (or
+that lists it in `allowWrite`), as they could with the shim on `PATH`.
 
-Managed settings cover every Claude Code session on the machine. The adapter
-sets `REAL_BWRAP` in the sessions it launches; in any other session the shim
-passes the arguments through to the genuine `bwrap` unchanged, so a plain
-`claude` keeps Claude Code's own sandbox. The genuine `bwrap` is the first ELF
-binary named `bwrap` on `PATH`: a shim is a script, so neither this one nor
-another checkout's is ever taken for it, and the shim refuses to exec a
+The adapter also sets `REAL_BWRAP`; a process that reaches the shim without it
+gets the arguments passed through to the genuine `bwrap` unchanged. The genuine
+`bwrap` is the first ELF binary named `bwrap` on `PATH`: the stub and the shim
+are scripts, so neither is ever taken for it, and the shim refuses to exec a
 `REAL_BWRAP` that is a script.
 
 ### Debugging the shim
