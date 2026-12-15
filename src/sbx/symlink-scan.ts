@@ -5,15 +5,15 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 // project dir whose target lives outside it (e.g. `.env` -> a real secrets
 // file under $HOME, or a path injected by direnv/1Password/chezmoi) dangles
 // in the sandbox — the target simply isn't there. This module finds such
-// symlinks so sbx-claude-code can bind-mount their targets in (see
-// symlink-mounts.ts for the approval + mount-arg orchestration).
+// symlinks so sbx-claude-code-generic can have their targets copied in (see
+// symlink-copies.ts for the approval + copy-arg orchestration).
 //
 // A relative target is resolved against the directory holding the symlink
 // first, then handled like an absolute one. That works because sbx mounts the
-// project (and every extra mount) at its host path, so the relative hops land
-// on the mounted target. In `--clone` mode the agent works in a private clone
-// at a path of sbx's choosing, so such a link can still dangle there — see the
-// sbx adapter section in CLAUDE.md.
+// project at its host path and the target is copied to its host path, so the
+// relative hops land on the copy. In `--clone` mode the agent works in a
+// private clone at a path of sbx's choosing, so such a link can still dangle
+// there — see the sbx section in CLAUDE.md.
 //
 // Cost control: named directories (node_modules, .git, ...) are skipped
 // outright by default (extendable via sbxSymlinkScanExcludeDirs), and if
@@ -26,20 +26,20 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 export const DEFAULT_SYMLINK_SCAN_EXCLUDE_DIRS = ['node_modules', '.git', 'dist', 'build', '.next', 'target', 'vendor'];
 export const DEFAULT_SYMLINK_SCAN_WARN_MS = 300;
 
-export interface SymlinkMountCandidate {
+export interface SymlinkCandidate {
   /** Absolute host path of the symlink itself, inside the project dir. */
   source: string;
   /**
    * Absolute host path the symlink points at (immediate readlink() target).
-   * Also the bind-mount destination inside the sandbox, at the identical
-   * absolute path — the mount presents the real content there regardless of
-   * how many further symlink hops the host-side target itself involves.
+   * Also the copy destination inside the sandbox, at the identical absolute
+   * path — the copy holds the real content there regardless of how many
+   * further symlink hops the host-side target itself involves.
    */
   target: string;
 }
 
 export interface SymlinkScanResult {
-  candidates: SymlinkMountCandidate[];
+  candidates: SymlinkCandidate[];
   warnings: string[];
   errors: string[];
 }

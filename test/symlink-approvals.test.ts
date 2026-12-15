@@ -50,42 +50,61 @@ describe('loadSymlinkApprovals', () => {
     expect(store.data).toEqual({});
   }));
 
+  test('drops approvals stored per sandbox name, keeping the other keys', () => withTmpDir((dir) => {
+    const path = join(dir, 'state.json');
+    writeFileSync(path, JSON.stringify({
+      sbxSymlinkApprovals: { 'claude-proj': { '/proj/.env': '/home/u/.env' } },
+      lastClaudeUpdate: 'x',
+    }), 'utf8');
+    const { store } = loadSymlinkApprovals(path);
+    expect(store.data).toEqual({});
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ lastClaudeUpdate: 'x' });
+  }));
+
+  test('leaves the state file untouched when there is nothing obsolete in it', () => withTmpDir((dir) => {
+    const path = join(dir, 'state.json');
+    const content = '{"lastClaudeUpdate":"x"}';
+    writeFileSync(path, content, 'utf8');
+    loadSymlinkApprovals(path);
+    expect(readFileSync(path, 'utf8')).toBe(content);
+  }));
+
   test('round-trips through save/load and keeps other keys', () => withTmpDir((dir) => {
     const path = join(dir, 'nested', 'state.json');
     const { store } = loadSymlinkApprovals(path);
-    recordSymlinkApproval(store, 'sandbox-a', '/proj/.env', '/home/u/.secrets/env');
+    recordSymlinkApproval(store, '/home/u/proj-a', '/proj/.env', '/home/u/.secrets/env');
     saveSymlinkApprovals(store);
     writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), lastClaudeUpdate: 'x' }), 'utf8');
 
     const reloaded = loadSymlinkApprovals(path).store;
-    expect(reloaded.data).toEqual({ 'sandbox-a': { '/proj/.env': '/home/u/.secrets/env' } });
-    recordSymlinkApproval(reloaded, 'sandbox-b', '/proj/.env', '/home/u/.secrets/env');
+    expect(reloaded.data).toEqual({ '/home/u/proj-a': { '/proj/.env': '/home/u/.secrets/env' } });
+    recordSymlinkApproval(reloaded, '/home/u/proj-b', '/proj/.env', '/home/u/.secrets/env');
     saveSymlinkApprovals(reloaded);
     expect(JSON.parse(readFileSync(path, 'utf8')).lastClaudeUpdate).toBe('x');
   }));
 });
 
 describe('isSymlinkApproved / recordSymlinkApproval', () => {
-  test('unknown sandbox/source is not approved', () => {
+  test('unknown project/source is not approved', () => {
     const store = { path: '/tmp/x.json', data: {} };
-    expect(isSymlinkApproved(store, 'sandbox-a', '/proj/.env', '/home/u/.secrets/env')).toBe(false);
+    expect(isSymlinkApproved(store, '/home/u/proj-a', '/proj/.env', '/home/u/.secrets/env')).toBe(false);
   });
 
   test('records and reports approval for exact (source, target)', () => {
     const store = { path: '/tmp/x.json', data: {} };
-    recordSymlinkApproval(store, 'sandbox-a', '/proj/.env', '/home/u/.secrets/env');
-    expect(isSymlinkApproved(store, 'sandbox-a', '/proj/.env', '/home/u/.secrets/env')).toBe(true);
+    recordSymlinkApproval(store, '/home/u/proj-a', '/proj/.env', '/home/u/.secrets/env');
+    expect(isSymlinkApproved(store, '/home/u/proj-a', '/proj/.env', '/home/u/.secrets/env')).toBe(true);
   });
 
-  test('a different sandbox is not implicitly approved', () => {
+  test('a different project is not implicitly approved', () => {
     const store = { path: '/tmp/x.json', data: {} };
-    recordSymlinkApproval(store, 'sandbox-a', '/proj/.env', '/home/u/.secrets/env');
-    expect(isSymlinkApproved(store, 'sandbox-b', '/proj/.env', '/home/u/.secrets/env')).toBe(false);
+    recordSymlinkApproval(store, '/home/u/proj-a', '/proj/.env', '/home/u/.secrets/env');
+    expect(isSymlinkApproved(store, '/home/u/proj-b', '/proj/.env', '/home/u/.secrets/env')).toBe(false);
   });
 
   test('a changed target re-invalidates approval (rotated/redirected symlink)', () => {
     const store = { path: '/tmp/x.json', data: {} };
-    recordSymlinkApproval(store, 'sandbox-a', '/proj/.env', '/home/u/.secrets/env');
-    expect(isSymlinkApproved(store, 'sandbox-a', '/proj/.env', '/home/u/.secrets/env-rotated')).toBe(false);
+    recordSymlinkApproval(store, '/home/u/proj-a', '/proj/.env', '/home/u/.secrets/env');
+    expect(isSymlinkApproved(store, '/home/u/proj-a', '/proj/.env', '/home/u/.secrets/env-rotated')).toBe(false);
   });
 });

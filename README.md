@@ -6,7 +6,7 @@ Wrapper CLIs for launching Claude Code or Codex with scoped GitHub and GCP crede
 
 - `safe-claude-code` — launch Claude Code with scoped credentials under the bwrap-based sandbox setup
 - `safe-codex` — launch Codex with scoped credentials
-- `sbx-claude-code` — orchestrate a user-supplied sandbox script (`--generic-script`) and launch Claude Code inside that sandbox
+- `sbx-claude-code-generic` — prepare the project on the host, then hand over to a user-supplied sbx sandbox script (`--generic-script`) that launches Claude Code inside the sandbox
 
 ## Setup
 
@@ -90,8 +90,8 @@ prevent.
 |---------|------|---------|--------|
 | `checkRtk` | boolean | `false` | Before launching Claude, verify [rtk](https://github.com/rtk-ai/rtk) is initialized: the `rtk` binary is on PATH and `~/.claude/settings.json` contains the `rtk hook claude` PreToolUse hook (or a hook that runs an `rtk-hook-worktree-safe.sh` wrapper, under any path). Any failure aborts the launch with a hint to run `rtk init -g`. |
 | `claudeFragmentsDir` | string | unset | Its presence is the on/off switch — when set, every `safe-claude-code` launch regenerates `CLAUDE.local.md` in the current repo from the markdown fragments in this directory (see "CLAUDE.local.md generation" below). Unset means the feature is entirely skipped. |
-| `defaultClaudeModel` | string | unset | Model for projects that name none: on every `safe-claude-code` / `sbx-claude-code` launch, a project whose `.claude/settings.local.json` has no `model` gets this value written there (see "Per-project model and effort defaults" below). An alias (`opus`) or a full model id, passed on verbatim. Unset means no model is written. |
-| `sbxSymlinkScanExcludeDirs` | string[] | unset | Extra directory names `sbx-claude-code` skips when scanning the project for symlinks pointing outside it, in addition to `node_modules`, `.git`, `dist`, `build`, `.next`, `target` and `vendor`. |
+| `defaultClaudeModel` | string | unset | Model for projects that name none: on every `safe-claude-code` / `sbx-claude-code-generic` launch, a project whose `.claude/settings.local.json` has no `model` gets this value written there (see "Per-project model and effort defaults" below). An alias (`opus`) or a full model id, passed on verbatim. Unset means no model is written. |
+| `sbxSymlinkScanExcludeDirs` | string[] | unset | Extra directory names `sbx-claude-code-generic` skips when scanning the project for symlinks pointing outside it, in addition to `node_modules`, `.git`, `dist`, `build`, `.next`, `target` and `vendor`. |
 
 Example:
 
@@ -107,7 +107,7 @@ Example:
 
 Claude Code saves a `/model` or `/effort` pick in the global
 `~/.claude/settings.json`, so a choice made in one project becomes the starting
-point of every other. `safe-claude-code` and `sbx-claude-code` therefore write
+point of every other. `safe-claude-code` and `sbx-claude-code-generic` therefore write
 defaults into the project's `.claude/settings.local.json`, which takes
 precedence over the global file:
 
@@ -147,7 +147,7 @@ Rules that only apply in Developer-Akademie-GmbH repos.
   fragments simply don't match. A remote on a host other than `github.com`
   aborts generation (and the launch).
 - `isolation` matches `proxy` (`safe-claude-code`'s bwrap-based launches) or
-  `sbx` (`sbx-claude-code` launches).
+  `sbx` (`sbx-claude-code-generic` launches).
 - `org` and `isolation` accept a single string or a list (OR within a key).
 - `github` (boolean) matches whether the launch has `--gh`/`--github` enabled.
 - `githubMasked` (boolean) matches whether Claude Code's own sandbox masks
@@ -156,8 +156,8 @@ Rules that only apply in Developer-Akademie-GmbH repos.
 - `gcp` (boolean) matches whether the launch has `--gcp`/`--google-cloud`
   enabled.
 - `rtk` (boolean) matches whether the rtk PreToolUse hook (`rtk hook claude`)
-  is installed — in `~/.claude/settings.json` for `safe-claude-code`, in
-  `~/.claude/settings-sbx.json` for `sbx-claude-code`.
+  is installed — in `~/.claude/settings.json` for `safe-claude-code`; always
+  false for `sbx-claude-code-generic`, since sbx sandboxes have no rtk.
 - When a fragment sets more than one key, all of them must match (AND across
   keys). A key a fragment omits is a wildcard for that dimension; a fragment
   with no frontmatter at all always matches.
@@ -314,7 +314,7 @@ same, so it can point you here when a mount looks wrong.
 - `src/adapters/claude-code.ts` — Claude-specific settings handling, env injection, and launch args.
 - `src/adapters/codex.ts` — Codex-specific config/env mapping and launch args.
 - `src/commands/claude-code.tsx`, `src/commands/codex.tsx` — Thin public entrypoints.
-- `src/commands/sbx-claude-code.ts`, `src/sbx/` — Orchestration of a user-supplied sandbox script (build, hook injection, launch).
+- `src/commands/sbx-claude-code-generic.ts`, `src/sbx/` — Host-side preparation of an sbx launch (settings validation, project defaults, symlink approvals turned into `--copy` switches, fragments) before handing over to a user-supplied sandbox script.
 - `src/claude-fragments.ts`, `src/fragments/` — CLAUDE.local.md generation and the built-in fragments.
 - `src/user-settings.ts` — Strict parsing of `~/.config/safe-agent-cli/settings.json`.
 - `src/bin/git-sandboxed` — `GITHUB_TOKEN`-authenticated git wrapper for use inside the sandbox (symlinked at `bin/git-sandboxed` for local testing outside it).

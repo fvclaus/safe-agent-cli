@@ -9,7 +9,6 @@ import {
   parseSkillStoreListing,
   SKILL_STORE_UPDATE_COMMAND,
 } from '../src/sbx/skill-store-drift.js';
-import { withPluginDir } from '../src/sbx/launch-log.js';
 
 let root: string;
 let host: string;
@@ -108,20 +107,5 @@ describe('parseSkillStoreListing', () => {
 
   test('rejects a listing without a store', () => {
     expect(() => parseSkillStoreListing('{"skills":[]}')).toThrow('no "store" path');
-  });
-});
-
-describe('withPluginDir', () => {
-  test('adds env.CLAUDE_CODE_PLUGIN_DIRS, keeping other keys', () => {
-    expect(withPluginDir({ theme: 'dark', env: { FOO: '1' } }, '/h/p')).toEqual({
-      theme: 'dark',
-      env: { FOO: '1', CLAUDE_CODE_PLUGIN_DIRS: '/h/p' },
-    });
-  });
-
-  test('appends to an existing list once', () => {
-    const once = withPluginDir({ env: { CLAUDE_CODE_PLUGIN_DIRS: '/a' } }, '/h/p');
-    expect(once).toEqual({ env: { CLAUDE_CODE_PLUGIN_DIRS: '/a:/h/p' } });
-    expect(withPluginDir(once, '/h/p')).toBe(once);
   });
 });

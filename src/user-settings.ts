@@ -23,7 +23,7 @@ export interface UserSettings {
   /**
    * Extra directory names to skip (in addition to the fixed default set —
    * node_modules, .git, dist, build, .next, target, vendor) when
-   * sbx-claude-code scans the project for symlinks pointing outside it.
+   * sbx-claude-code-generic scans the project for symlinks pointing outside it.
    */
   sbxSymlinkScanExcludeDirs?: string[];
   /**

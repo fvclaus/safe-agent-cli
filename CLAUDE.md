@@ -35,21 +35,22 @@ MUST use **bun** for all package management and script execution. NEVER use npm,
   The genuine `bwrap` is the first ELF binary named `bwrap` on PATH; a shim (any checkout's) is a script and is
   never taken for it, and the shim refuses to exec a `REAL_BWRAP` that is a script.
 - [src/claude-sandbox-setting.ts](src/claude-sandbox-setting.ts)
-  Shared helper that forces `sandbox.enabled` in the project's (host-side) `.claude/settings.local.json`. Used
-  with `true` by the bwrap adapter and `false` by `sbx-claude-code` — see the sbx adapter section below for why
-  this is a host-side write, not a write into the sandbox container.
+  Forces `sandbox.enabled: true` in the project's `.claude/settings.local.json` for the bwrap adapter.
 - [src/default-model.ts](src/default-model.ts), [src/default-effort-level.ts](src/default-effort-level.ts)
   Seed a default `model` and `effortLevel` into the project's `.claude/settings.local.json` — see
   "Project defaults" below.
 - [src/launch-log.ts](src/launch-log.ts), [src/launch-log-plugin/](src/launch-log-plugin/)
   Every pre-launch status line goes through the shared `log`, which still prints to stderr and keeps a copy.
   The copy is written to a launch-log file that a Claude Code mod shows inside the session — see "Launch log"
-  below. [src/sbx/launch-log.ts](src/sbx/launch-log.ts) installs the mod and the log into an sbx container.
+  below.
 - [src/adapters/codex.ts](src/adapters/codex.ts)
   Owns Codex-specific launch args and config mapping.
 - [src/commands/claude-code.tsx](src/commands/claude-code.tsx), [src/commands/codex.tsx](src/commands/codex.tsx)
   Thin public entrypoints.
-- [bin/safe-claude-code](bin/safe-claude-code), [bin/safe-codex](bin/safe-codex)
+- [src/commands/sbx-claude-code-generic.ts](src/commands/sbx-claude-code-generic.ts)
+  Prepares an sbx launch on the host and hands over to a user-supplied sandbox script — see the sbx section below.
+- [bin/safe-claude-code](bin/safe-claude-code), [bin/safe-codex](bin/safe-codex),
+  [bin/sbx-claude-code-generic](bin/sbx-claude-code-generic)
   Shell wrappers intended for PATH-based local installation.
 - [src/bin/git-sandboxed](src/bin/git-sandboxed) (symlinked at [bin/git-sandboxed](bin/git-sandboxed))
   GITHUB_TOKEN-authenticated `git` wrapper for use inside the sandbox — lives in `src/bin` alongside the `bwrap`
@@ -64,62 +65,49 @@ This tool runs for every user, on every machine — never hardcode a path, usern
 or piece of config that's specific to one person's setup (e.g. a particular
 person's notification hook wiring, a fixed host path under their home directory).
 User-specific behavior belongs in files the user supplies themselves (e.g.
-`~/.claude/settings.json`, or `~/.claude/settings-sbx.json` for sbx-specific
-hooks); safe-agent-cli only reads and merges what's there — it never ships or
-assumes the content. See the Sandbox Harness section below for the existing
+`~/.claude/settings.json`, or the sandbox script passed to
+`sbx-claude-code-generic`); safe-agent-cli only reads and merges what's there —
+it never ships or assumes the content. See the Sandbox Harness section below for the existing
 precedent (`.claude/settings*.json`, no hardcoded paths beyond mandatory Git
 safety denies).
 
-## sbx adapter (`sbx-claude-code`)
+## sbx launches (`sbx-claude-code-generic`)
 
-Separate from `safe-claude-code`'s bwrap-based (`proxy`) isolation — long-term
-merge intended, deferred until the shape of both is less fuzzy. Orchestrates a
-user-supplied sandbox script (e.g. `claude-generic.sh`, passed via
-`--generic-script`, no default) through `build` → generate `CLAUDE.local.md`
-(isolation `sbx`) → merge `~/.claude/settings-sbx.json`'s `hooks` into the
-sandbox's in-container `~/.claude/settings.json` (via `sbx cp`, preserving
-every other key Claude Code itself already wrote there) → the launch command.
-See `src/sbx/`.
+Separate from `safe-claude-code`'s bwrap-based (`proxy`) isolation. `sbx-claude-code-generic` prepares the
+project on the host and then runs a user-supplied sandbox script (e.g. `claude-generic.sh`, passed via
+`--generic-script`, no default) once: the launch command the caller passes after `--` (e.g. `-- run`),
+verbatim, followed by one `--copy <abs path>` per approved symlink target. Nothing else is asked of the script:
+it creates and names the sandbox, copies those files to the identical path inside it, and runs Claude Code.
+There is no default launch command, and every switch after it (including `--clone`) is the script's business.
+See `src/commands/sbx-claude-code-generic.ts` and `src/sbx/`.
 
-Only `build` and `resolve-name` are part of the generic script's contract —
-both are needed by the orchestrator itself. The final launch step is whatever
-the caller passes after `--` (e.g. `-- run`), passed through verbatim, so no
-command name is assumed to exist on the script. It's required: there is no
-default launch command.
+The steps before the hand-over need no sandbox, sandbox name or image, in this order: the check for
+`CLAUDE.local.md` files generated for other folders, settings validation, the GitHub check, `effortLevel`
+and `model` seeding (see "Project defaults"), the symlink scan, `CLAUDE.local.md` generation (isolation
+`sbx`; `rtk` and `gcp` are false, since sbx sandboxes have neither), and the skill store check.
 
-Switches after the launch command name are forwarded to `build` only;
-`resolve-name` is called without switches. A switch that changes *which* sandbox
-is meant — `claude-generic.sh`'s `--clone` — would make us build and inject hooks
-into one sandbox and launch another, so `--clone` is rejected with an error.
+GitHub: sbx proxies the credentials itself. A launch in a git repository stops with an `ERROR:` unless a
+global "github" sbx secret exists (`sbx secret ls --service github --global`; set with `sbx secret set
+github`); its presence also selects the github-scoped fragments. A secret scoped to one sandbox is not seen:
+that would need the sandbox name. See `src/sbx/github-secret.ts`.
 
-`~/.claude/settings-sbx.json` is user-authored and required (hard error if
-missing/malformed) — safe-agent-cli never ships or assumes its content, per
-the design principle above.
-
-Before `build` runs, the project dir is scanned for symlinks whose target
-lives outside it (e.g. `.env` -> a real secrets file under `$HOME`) — sbx only
-mounts the project dir, so such a symlink would otherwise dangle. A relative
-target is first resolved against the directory holding the symlink: one that
-stays inside the project needs nothing, one that leaves it is handled like an
-absolute target. That relies on sbx mounting the project and every extra mount
-at its host path, which holds for directly mounted workspaces but not in
-`--clone` mode (the agent works in a private clone at a path of sbx's
-choosing), where such a link can still dangle — a known limitation, not
-detected, since `--clone` is a switch of the user's generic script. A target
-that does not exist on the host aborts the launch. All not-yet-approved (sandbox, source, target) triples are
-shown together in one keyboard checklist (`src/sbx/symlink-approval-prompt.tsx`), all unchecked at first;
-unchecked ones are declined for this launch only, and without a terminal all are declined with a `WARNING:`. An
-approval lives under `sbxSymlinkApprovals` in the local state file (see "Local state" below) and
-is invalidated if the target changes. `sbx create` only accepts directory
-workspaces, so approved targets are routed by kind: a directory is passed to
-`build` as `--bind-mount <path>` (live, two-way); a file is pushed in via
-`sbx cp` once the sandbox exists (one-way, redone every launch, listed in
-CLAUDE.local.md) rather than bind-mounting its parent dir, which would leak
-every sibling in it. See `src/sbx/symlink-scan.ts`,
-`src/sbx/symlink-approvals.ts`, `src/sbx/symlink-mounts.ts`,
-`src/sbx/symlink-copy.ts`. Default excludes (`node_modules`, `.git`, `dist`,
-`build`, `.next`, `target`, `vendor`) extend via `sbxSymlinkScanExcludeDirs`
-in `~/.config/safe-agent-cli/settings.json`.
+Symlinks: sbx only mounts the project, the nearest folder at or above the launch folder holding a `.git`
+entry (`src/sbx/project-root.ts`), so a symlink in it whose target lives outside it (e.g. `.env` -> a real
+secrets file under `$HOME`) would dangle. The project is scanned for such links. A relative target is first
+resolved against the directory holding the symlink: one that stays inside the project needs nothing, one that
+leaves it is handled like an absolute target. That relies on sbx mounting the project at its host path, which
+does not hold in `--clone` mode (the agent works in a private clone at a path of sbx's choosing), where such a
+link can still dangle — a known limitation. A target that does not exist on the host, is a folder, is not a
+regular file or does not lie inside the home folder stops the launch with an `ERROR:` before anything is
+asked: `--copy` copies only such files. All not-yet-approved (project, source, target) triples are shown
+together in one keyboard checklist (`src/sbx/symlink-approval-prompt.tsx`), all unchecked at first; unchecked
+ones are declined for this launch only, and without a terminal all are declined with a `WARNING:`. An approval
+lives under `sbxProjectSymlinkApprovals` in the local state file (see "Local state" below), keyed by project,
+and is invalidated if the target changes. Each approved target becomes a `--copy <target>` switch (one-way,
+redone every launch by the script) and is listed in CLAUDE.local.md. See `src/sbx/symlink-scan.ts`,
+`src/sbx/symlink-approvals.ts`, `src/sbx/symlink-copies.ts`. Default excludes (`node_modules`, `.git`, `dist`,
+`build`, `.next`, `target`, `vendor`) extend via `sbxSymlinkScanExcludeDirs` in
+`~/.config/safe-agent-cli/settings.json`.
 
 Skills reach the sandbox through sbx's own machine-wide skill store (filled by `sbx skills import`, shared by
 every sandbox), never through a copy by this tool. Each launch compares the store (path from `sbx skills ls
@@ -129,21 +117,15 @@ skills with `sbx skills import --force` as the fix; store-only skills are not re
 `src/sbx/skill-store-drift.ts`.
 
 ```bash
-sbx-claude-code --generic-script ~/workspace/infrastructure/sbx/claude-generic.sh -- run
+sbx-claude-code-generic --generic-script ~/workspace/infrastructure/sbx/claude-generic.sh -- run
 ```
-
-Every launch path (bwrap and sbx alike) forces `sandbox.enabled` in the project's (host-side)
-`.claude/settings.local.json` on start, via the shared `ensureClaudeSandboxSetting` helper — `true`
-for the bwrap adapter, `false` for `sbx-claude-code`, since Claude Code's own bwrap sandbox running
-again inside the already-isolated sbx container is redundant and can conflict. This is a host-side
-file, bind-mounted into the sandbox by the generic script, not a file that needs reconstructing
-inside the container.
 
 ## Project defaults
 
 Claude Code saves `/model` and `/effort` picks in the global `~/.claude/settings.json` (`/effort` per model,
 under `modelSettings.<model>.effortLevel`), where they leak into every other project. Both Claude launch paths
-(bwrap and sbx) therefore seed the project's (host-side) `.claude/settings.local.json`, which takes precedence:
+(bwrap and sbx) therefore seed the project's (host-side) `.claude/settings.local.json`, which takes precedence
+(under sbx it is the same file: the project is mounted at its host path):
 
 - [src/default-model.ts](src/default-model.ts) writes `model` from `defaultClaudeModel` in
   `~/.config/safe-agent-cli/settings.json` — verbatim, no list of known models. Unset means nothing is written.
@@ -173,24 +155,16 @@ starts. The launcher therefore keeps printing its status lines to stderr as befo
 readable in the terminal) and additionally hands them to a Claude Code mod, `src/launch-log-plugin/`:
 
 - Only in fullscreen: in the default renderer the mod does nothing (scrollback already holds the output).
-- Lines are classified by their `OK:` / `WARNING:` / `ERROR:` / `INFO:` / `SKIP:` / `>>` prefix. The generic
-  script's `build` output is shown live (so its prompts stay answerable) and also goes into the log after its `>>` line
-  (classified the same way); the launch command's output and the Ink prompt screens are not part of it.
+- Lines are classified by their `OK:` / `WARNING:` / `ERROR:` / `INFO:` / `SKIP:` / `>>` prefix. The Ink prompt
+  screens are not part of it.
 - With a warning the pane takes focus and stays until dismissed (Esc); without one it takes no focus and closes
   after 30 seconds. When the terminal is too narrow for a pane to open on its own, a one-line hint above the
   prompt stands in.
 - The mod marks the log file `consumed` after showing it, so a log is never shown twice. If the mod cannot run
   (old Claude Code, untrusted folder, managed settings), nothing extra happens.
-- bwrap: the launcher writes the log into a temp dir and sets `CLAUDE_CODE_PLUGIN_DIRS` and
-  `SAFE_AGENT_CLI_LAUNCH_LOG` in claude's environment. sbx: the plugin is copied into the container's
-  `~/.claude/safe-agent-cli/launch-log-plugin/`, which the settings merge adds to `env.CLAUDE_CODE_PLUGIN_DIRS`
-  in the in-container `~/.claude/settings.json` (Claude Code reads that variable from the user settings' `env`
-  block too), and the log to `~/.claude/safe-agent-cli/launch-log.json`, the mod's fallback when the env var is
-  unset. `~/.claude/skills` is not used: sbx mounts its shared skill store there. Only the files in
-  `LAUNCH_LOG_PLUGIN_FILES` are copied, and the install is the last step before the launch command: nothing may
-  `log` after it. Copies into the sandbox go through [src/sbx/copy-into-home.ts](src/sbx/copy-into-home.ts), which
-  copies a named staged directory (never the `<dir>/.` form, which `sbx cp` nests one level deeper), hands
-  ownership back to the sandbox user with `sudo chown`, and fails the launch if an expected file is missing.
+- bwrap only: the launcher writes the log into a temp dir and sets `CLAUDE_CODE_PLUGIN_DIRS` and
+  `SAFE_AGENT_CLI_LAUNCH_LOG` in claude's environment. `sbx-claude-code-generic` installs no mod: its status
+  lines stay in the terminal.
 
 Since only warnings are worth interrupting for, anything that should stop a launch is an `ERROR:` that exits.
 `WARNING:` is reserved for what a launch can continue past: a global `~/.claude/CLAUDE.md`, a slow symlink
@@ -200,7 +174,7 @@ scan, and notices that are followed by an interactive prompt anyway.
 
 Claude Code loads `CLAUDE.local.md` from every folder above the working directory, and from subfolders once the
 agent works in them. A file this tool generated for another launch folder would mix that launch's instructions
-into the session, so every entrypoint (`safe-claude-code`, `safe-codex`, `sbx-claude-code`) runs
+into the session, so every entrypoint (`safe-claude-code`, `safe-codex`, `sbx-claude-code-generic`) runs
 [src/generated-claude-md-check.ts](src/generated-claude-md-check.ts) as its first step, before anything is
 written. It looks at every parent folder up to `/` and runs `find . -name CLAUDE.local.md` below (no skip list,
 symlinks not followed). A file counts when it contains `GENERATED_CLAUDE_LOCAL_MD_MARKER`; hand-written files and
@@ -219,26 +193,26 @@ There is no skip option. Errors `find` reports (e.g. unreadable folders) are a `
 unspawnable update is a `WARNING:`, not a stop. It runs at most once per local calendar day: a
 successful update (exit 0, nothing else) records `lastClaudeUpdate` in the local state file, and a
 later launch on the same day logs a `SKIP:` line instead. `--skip-update` skips it entirely, e.g. when
-a wrapper already updates Claude. `sbx-claude-code` does not run it: Claude runs inside the
+a wrapper already updates Claude. `sbx-claude-code-generic` does not run it: Claude runs inside the
 container, where the host's `claude` is not the one being launched.
 
 ## Local state
 
 [src/local-state.ts](src/local-state.ts) owns `$XDG_CONFIG_HOME/safe-agent-cli/state.json` (default
 `~/.config/safe-agent-cli/`): machine- and user-local state, never synced, unlike `settings.json` next
-to it. Each feature owns one top-level key (`lastClaudeUpdate`, `sbxSymlinkApprovals`,
+to it. Each feature owns one top-level key (`lastClaudeUpdate`, `sbxProjectSymlinkApprovals`,
 `declinedEffortLevelUpdates`); a write
 re-reads the file and replaces only its own key, keeping all others, unknown ones included. A
 malformed file is moved to `state.json.bak` with a `WARNING:` and replaced — never a stop. The
-obsolete `sbx-symlink-approvals.json` is deleted when the approvals load, without carrying it over.
+obsolete `sbx-symlink-approvals.json` and the obsolete `sbxSymlinkApprovals` key (approvals per sandbox name)
+are deleted when the approvals load, without carrying them over.
 
 ## Settings validation
 
 Every Claude launch path (bwrap and sbx) runs `verifyClaudeSettingsOrExit`
 ([src/claude-settings-validation.ts](src/claude-settings-validation.ts)) before
 anything else touches the settings files. It checks `~/.claude/settings.json`,
-the project's `.claude/settings.json` and `.claude/settings.local.json` — plus
-`~/.claude/settings-sbx.json` under `sbx-claude-code` — for JSON syntax and
+the project's `.claude/settings.json` and `.claude/settings.local.json` for JSON syntax and
 against the schemastore schema (`https://json.schemastore.org/claude-code-settings.json`).
 Strict by default: a syntax error, a schema violation, or a failed schema fetch
 aborts the launch. `--skip-settings-schema` skips the schema step entirely (no
@@ -251,7 +225,7 @@ The schema is cached per installed Claude version
 `$XDG_CACHE_HOME/safe-agent-cli/claude-settings-schema.json` (default `~/.cache/`),
 latest version only, as fetched (the overlay is applied after reading). The key
 is the first token of the host's `claude --version`, read after `claude update`;
-`sbx-claude-code` uses the host's version too. When the version matches, the cached schema is used
+`sbx-claude-code-generic` uses the host's version too. When the version matches, the cached schema is used
 without a fetch; otherwise it is fetched and cached once the overlay applies and
 it compiles — a violation doesn't prevent the write, and a failed validation
 never triggers a second fetch. A missing, malformed or no-longer-compiling cache
