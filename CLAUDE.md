@@ -35,7 +35,8 @@ MUST use **bun** for all package management and script execution. NEVER use npm,
   The genuine `bwrap` is the first ELF binary named `bwrap` on PATH; a shim (any checkout's) is a script and is
   never taken for it, and the shim refuses to exec a `REAL_BWRAP` that is a script.
 - [src/claude-sandbox-setting.ts](src/claude-sandbox-setting.ts)
-  Forces `sandbox.enabled: true` in the project's `.claude/settings.local.json` for the bwrap adapter.
+  Forces `sandbox.enabled` in the project's `.claude/settings.local.json`: `true` for the bwrap adapter, `false`
+  for `sbx-claude-code-generic` (the microVM already isolates Claude Code; its own sandbox would nest inside it).
 - [src/default-model.ts](src/default-model.ts), [src/default-effort-level.ts](src/default-effort-level.ts)
   Seed a default `model` and `effortLevel` into the project's `.claude/settings.local.json` — see
   "Project defaults" below.
@@ -82,9 +83,10 @@ There is no default launch command, and every switch after it (including `--clon
 See `src/commands/sbx-claude-code-generic.ts` and `src/sbx/`.
 
 The steps before the hand-over need no sandbox, sandbox name or image, in this order: the check for
-`CLAUDE.local.md` files generated for other folders, settings validation, the GitHub check, `effortLevel`
-and `model` seeding (see "Project defaults"), the symlink scan, `CLAUDE.local.md` generation (isolation
-`sbx`; `rtk` and `gcp` are false, since sbx sandboxes have neither), and the skill store check.
+`CLAUDE.local.md` files generated for other folders, settings validation, the GitHub check,
+`sandbox.enabled: false` (see `src/claude-sandbox-setting.ts`), `effortLevel` and `model` seeding (see
+"Project defaults"), the symlink scan, `CLAUDE.local.md` generation (isolation `sbx`; `rtk` and `gcp` are
+false, since sbx sandboxes have neither), and the skill store check.
 
 GitHub: sbx proxies the credentials itself. A launch in a git repository stops with an `ERROR:` unless a
 global "github" sbx secret exists (`sbx secret ls --service github --global`; set with `sbx secret set

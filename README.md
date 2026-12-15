@@ -314,7 +314,7 @@ same, so it can point you here when a mount looks wrong.
 - `src/adapters/claude-code.ts` — Claude-specific settings handling, env injection, and launch args.
 - `src/adapters/codex.ts` — Codex-specific config/env mapping and launch args.
 - `src/commands/claude-code.tsx`, `src/commands/codex.tsx` — Thin public entrypoints.
-- `src/commands/sbx-claude-code-generic.ts`, `src/sbx/` — Host-side preparation of an sbx launch (settings validation, project defaults, symlink approvals turned into `--copy` switches, fragments) before handing over to a user-supplied sandbox script.
+- `src/commands/sbx-claude-code-generic.ts`, `src/sbx/` — Host-side preparation of an sbx launch (settings validation, `sandbox.enabled: false`, project defaults, symlink approvals turned into `--copy` switches, fragments) before handing over to a user-supplied sandbox script.
 - `src/claude-fragments.ts`, `src/fragments/` — CLAUDE.local.md generation and the built-in fragments.
 - `src/user-settings.ts` — Strict parsing of `~/.config/safe-agent-cli/settings.json`.
 - `src/bin/git-sandboxed` — `GITHUB_TOKEN`-authenticated git wrapper for use inside the sandbox (symlinked at `bin/git-sandboxed` for local testing outside it).

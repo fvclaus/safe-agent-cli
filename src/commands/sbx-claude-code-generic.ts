@@ -5,6 +5,7 @@ import { expandHome, formatGenerateSummary, generateClaudeLocalMd } from '../cla
 import { LAUNCH_LOG_PLUGIN_NAME, log } from '../launch-log.js';
 import { gitDir, gitRepoDetectedMessage } from '../git-remote.js';
 import { claudeSettingsPaths, SKIP_SETTINGS_SCHEMA_FLAG, verifyClaudeSettingsOrExit } from '../claude-settings-validation.js';
+import { ensureClaudeSandboxSetting } from '../claude-sandbox-setting.js';
 import { ensureDefaultModel } from '../default-model.js';
 import { ensureDefaultEffortLevel } from '../default-effort-level.js';
 import { isGithubConfiguredGlobally } from '../sbx/github-secret.js';
@@ -137,6 +138,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  ensureClaudeSandboxSetting(false, log);
   await ensureDefaultEffortLevel(log);
   const userSettings = loadUserSettings(log);
   ensureDefaultModel(userSettings.defaultClaudeModel, log);
