@@ -121,9 +121,9 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
     };
     for (const w of mountWarnings) warn(w);
     if (await started.claudeGenericHub) {
-      throw new Error(
-        "claude-generic's messaging hub runs on this account (127.0.0.1:8766); sbx-claude-code and claude-generic " +
-          'must not run side by side. Quit its sandboxes (the hub exits 10 minutes after the last one) and launch again.',
+      info(
+        "claude-generic's messaging hub runs on this account too (127.0.0.1:8766): its sandboxes' sessions reach " +
+          "this sandbox as host sessions, through its stand-ins in Claude's session registry",
       );
     }
     const dockerfileHash = await ensureTemplate(stateDir, project);

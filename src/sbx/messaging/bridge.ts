@@ -56,7 +56,12 @@ const MSG_SPOKE_SCRIPT = '/tmp/safe-agent-cli-msg-spoke.cjs';
 const MSG_SPOKE_LOG = '/tmp/safe-agent-cli-msg-spoke.log';
 const MSG_SPOKE_MIRRORS_FILE = '/tmp/safe-agent-cli-msg-mirrors.json';
 
-/** claude-generic's hub, which serves the same sessions directory and must not run beside ours. */
+/**
+ * claude-generic's hub. It may run beside ours: both register stand-ins for
+ * their sandboxes' sessions in Claude's session registry, and each skips only
+ * its own (by their socket folder), so each mirrors the other's stand-ins into
+ * its sandboxes like any host session and messages cross through both hubs.
+ */
 const CLAUDE_GENERIC_HUB_PORT = 8766;
 const CLAUDE_GENERIC_SERVICE = 'da-sbx-messaging';
 

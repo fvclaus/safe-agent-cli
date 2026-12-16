@@ -160,8 +160,10 @@ folder>`). Its lines carry `[stage/step]` after the level prefix (`src/sbx/lifec
   two accounts never collide: the cross-session messaging hub (`src/sbx/messaging/`, run by Bun as the hidden
   `__hub` subcommand, one per account, spokes run by the sandbox's `node`), PipeWire's PulseAudio TCP module
   for voice (loaded by the hub while it runs, no authentication; `src/sbx/voice.ts`), and the notification
-  relay (see "Desktop notifications"). Messaging has no off switch; a launch stops while claude-generic's hub
-  (127.0.0.1:8766) runs on the account.
+  relay (see "Desktop notifications"). Messaging has no off switch. claude-generic may run beside it on the
+  same account (its ports, socket folders and state differ): each hub skips only its own stand-ins in Claude's
+  session registry, so it mirrors the other's into its sandboxes like host sessions, and a launch that finds
+  claude-generic's hub (127.0.0.1:8766) only says so in an `INFO:` line.
 - Records live one file per sandbox and per image under `$XDG_STATE_HOME/safe-agent-cli/sbx/` (default
   `~/.local/state`), next to the hub's and relay's logs (`src/sbx/lifecycle/records.ts`).
 
