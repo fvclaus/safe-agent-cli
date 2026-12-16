@@ -193,7 +193,7 @@ describe('baseImages', () => {
     expect(baseImages(dockerfile)).toEqual(['node:24-slim', 'docker/sandbox-templates:claude-code']);
   });
 
-  test("the default Dockerfile's bases are the stock template and the official Node image", () => {
-    expect(baseImages(readFileSync(DEFAULT_DOCKERFILE, 'utf8'))).toEqual(['node:24-slim', 'docker/sandbox-templates:claude-code']);
+  test("the default Dockerfile's bases are the official Node image and the image of sbx's Claude kit", () => {
+    expect(baseImages(readFileSync(DEFAULT_DOCKERFILE, 'utf8'))).toEqual(['node:24-slim', 'docker.io/sbx/claude:latest']);
   });
 });

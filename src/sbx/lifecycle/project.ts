@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { expandHome } from '../../claude-fragments.js';
 import { sbxProjectRoot } from '../project-root.js';
 
-/** The repository's minimal sandbox image: the stock Claude template plus what voice needs. */
+/** The repository's minimal sandbox image: the image of sbx's Claude Code kit plus Node.js and what voice needs. */
 export const DEFAULT_DOCKERFILE = fileURLToPath(new URL('../default.Dockerfile', import.meta.url));
 
 /** Tag of the default image, which a project or user Dockerfile can build on (`FROM safe-agent-cli/default:latest`). */

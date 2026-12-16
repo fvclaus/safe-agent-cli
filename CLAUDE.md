@@ -143,11 +143,16 @@ folder>`). Its lines carry `[stage/step]` after the level prefix (`src/sbx/lifec
   `~/.claude/{agents,commands,rules,hooks,output-styles,workflows}` (linked into the sandbox's `~/.claude`), and
   the parent folder of every symlink target directly inside those.
 - Image, first match: `<project>/sbx/Dockerfile`, `sbxDockerfile`, the built-in
-  [src/sbx/default.Dockerfile](src/sbx/default.Dockerfile) (stock template plus the official Node.js LTS, which
-  runs `.ts` status lines and hooks, and voice; always built, tagged `safe-agent-cli/default:latest` for others
+  [src/sbx/default.Dockerfile](src/sbx/default.Dockerfile) (the image of sbx's Claude Code
+  kit, `docker.io/sbx/claude`, plus the official Node.js LTS, which runs status lines, hooks and the messaging
+  spoke, and voice; always built, tagged `safe-agent-cli/default:latest` for others
   to start `FROM`). Builds are hash-gated (`src/sbx/lifecycle/template.ts`): the hash covers the Dockerfile and
   the ids of its external `FROM` images, which are pulled at most once per local calendar day, so an updated
   upstream image rebuilds the image and makes the sandbox stale.
+- sbx creates every `claude` sandbox through its Claude Code kit, whatever the image, and the kit's setup
+  writes hooks into the sandbox's settings.json that run `/usr/local/bin/sbx-claude-hook` from the kit's image.
+  An image that does not start from that image (directly or through `safe-agent-cli/default`) lacks the
+  script, and those hooks fail on every event.
 - A sandbox whose image hash or mounts differ from its record, or that has none, is offered for
   recreation in a keyboard prompt (`src/sbx/lifecycle/recreate-prompt.tsx`; without a terminal it is kept with
   a `WARNING:`).

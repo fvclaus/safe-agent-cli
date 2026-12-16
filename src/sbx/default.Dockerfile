@@ -1,18 +1,20 @@
-# The minimal sandbox image of sbx-claude-code: sbx's stock Claude Code
-# template plus the official Node.js LTS and what voice dictation needs. A
+# The minimal sandbox image of sbx-claude-code: the image of sbx's Claude Code
+# kit plus the official Node.js LTS and what voice dictation needs. sbx creates
+# a `claude` sandbox through that kit whatever the image, and the kit's setup
+# expects its image's files (e.g. /usr/local/bin/sbx-claude-hook, which the
+# hooks it writes into ~/.claude/settings.json run). A
 # project's sbx/Dockerfile or the user's sbxDockerfile can build on it with
 #   FROM safe-agent-cli/default:latest
 # to keep both.
 FROM node:24-slim AS node
 
-FROM docker/sandbox-templates:claude-code
+FROM docker.io/sbx/claude:latest
 
 USER root
 
-# The template's Node is Ubuntu's nodejs package, built without TypeScript
-# support, so a `node script.ts` status line or hook fails with
-# ERR_UNKNOWN_FILE_EXTENSION. The official build strips types; /usr/local/bin
-# comes before /usr/bin on PATH.
+# The kit's image has no Node, which status lines, hooks and the messaging
+# spoke run with. The official build also runs `node script.ts` (it strips
+# types).
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
