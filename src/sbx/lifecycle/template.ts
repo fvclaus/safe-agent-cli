@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { DEFAULT_DOCKERFILE, DEFAULT_IMAGE, type ResolvedProject } from './project.js';
 import { readTemplateRecord, writeTemplateRecord } from './records.js';
 import { requireOk, runCommand, runInherit } from './sbx-cli.js';
-import { info, ok, progress, skip } from './stage-log.js';
+import { info, ok, skip } from './stage-log.js';
 
 function sha256(...parts: string[]): string {
   const hash = createHash('sha256');
@@ -48,18 +48,18 @@ async function ensureImage(
     skip(`image ${image} is current (${dockerfile} unchanged)`);
     return;
   }
-  progress(`building ${image} from ${dockerfile}`);
+  info(`building ${image} from ${dockerfile}`);
   const build = runInherit(['docker', 'build', '-t', image, '-f', dockerfile, dirname(dockerfile)]);
   if (build !== 0) throw new Error(`docker build of ${image} failed with exit code ${build}`);
 
   const tarDir = mkdtempSync(join(tmpdir(), 'safe-agent-cli-image-'));
   const tarball = join(tarDir, 'image.tar');
   try {
-    progress(`exporting ${image} (docker save)`);
+    info(`exporting ${image} (docker save)`);
     const save = runInherit(['docker', 'save', image, '-o', tarball]);
     if (save !== 0) throw new Error(`docker save of ${image} failed with exit code ${save}`);
     info(`image size: ${formatBytes(statSync(tarball).size)}`);
-    progress(`loading ${image} into sbx (sbx template load)`);
+    info(`loading ${image} into sbx (sbx template load)`);
     requireOk(await runCommand(['sbx', 'template', 'load', tarball]), 'sbx template load');
   } finally {
     rmSync(tarDir, { recursive: true, force: true });

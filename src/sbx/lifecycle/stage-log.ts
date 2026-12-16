@@ -38,10 +38,6 @@ export function skip(message: string): void {
   log(`${chalk.bold.yellow('SKIP:')} ${contextTag()}${message}`);
 }
 
-export function progress(message: string): void {
-  log(`${chalk.bold.cyan('>>')} ${contextTag()}${message}`);
-}
-
 function seconds(start: number): string {
   return `${((performance.now() - start) / 1000).toFixed(1)}s`;
 }
@@ -84,7 +80,7 @@ export function step(name: string, body: () => Promise<void>): Promise<void> {
 
 /** Runs the steps at once, announced in one line. Every step finishes before the first failure is rethrown, so none is left half done. */
 export async function runSteps(steps: ReadonlyArray<readonly [name: string, body: () => Promise<void>]>): Promise<void> {
-  progress(`running at once: ${steps.map(([name]) => name).join(', ')}`);
+  info(`running at once: ${steps.map(([name]) => name).join(', ')}`);
   const results = await Promise.allSettled(steps.map(([name, body]) => step(name, body)));
   const failed = results.find((r): r is PromiseRejectedResult => r.status === 'rejected');
   if (failed) throw failed.reason;

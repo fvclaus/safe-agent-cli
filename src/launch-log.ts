@@ -18,7 +18,7 @@ export const LAUNCH_LOG_PLUGIN_DIR = fileURLToPath(new URL('./launch-log-plugin'
 /** The mod's plugin name, as in its plugin.json. */
 export const LAUNCH_LOG_PLUGIN_NAME = 'safe-agent-cli-launch-log';
 
-export type LaunchLogLevel = 'ok' | 'info' | 'warning' | 'error' | 'skip' | 'progress';
+export type LaunchLogLevel = 'ok' | 'info' | 'warning' | 'error' | 'skip';
 
 export interface LaunchLogEntry {
   level: LaunchLogLevel;
@@ -38,7 +38,6 @@ const PREFIX_LEVELS: ReadonlyArray<readonly [string, LaunchLogLevel]> = [
   ['ERROR:', 'error'],
   ['INFO:', 'info'],
   ['SKIP:', 'skip'],
-  ['>>', 'progress'],
 ];
 
 /** The level a log line announces through its leading `OK:` / `WARNING:` / ... prefix; unprefixed lines are `info`. */

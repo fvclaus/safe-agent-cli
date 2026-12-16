@@ -20,7 +20,6 @@ describe('levelOfLine', () => {
     ['ERROR: nope', 'error'],
     ['INFO: To deploy to Cloud Run, grant run.admin:', 'info'],
     ['SKIP: not exposing a -> b (declined)', 'skip'],
-    ['>> script build', 'progress'],
     ['Fetching GCP project list…', 'info'],
     ['  Scopes: repo', 'info'],
   ] as const)('%s -> %s', (line, level) => {

@@ -117,7 +117,7 @@ async function main(): Promise<void> {
   });
 
   const scriptArgs = genericScriptArgs(args.launchCommand, copyArgs);
-  log(chalk.bold.cyan('>>') + ` ${genericScript} ${scriptArgs.join(' ')}`);
+  log(chalk.bold('INFO:') + ` running ${genericScript} ${scriptArgs.join(' ')}`);
   runGenericScript(genericScript, scriptArgs);
 }
 

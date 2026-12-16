@@ -49,7 +49,7 @@ const ok = (): ClaudeUpdateResult => ({ status: 0, output: 'Claude Code is up to
 describe('updateClaudeCode', () => {
   test('logs the command output and nothing else on success', () => withTmpDir((dir) => {
     const { lines } = collect(join(dir, 'state.json'), ok);
-    expect(lines).toEqual(['>> Running claude update', 'Claude Code is up to date']);
+    expect(lines).toEqual(['INFO: running claude update', 'Claude Code is up to date']);
   }));
 
   test('records a successful update in the state file', () => withTmpDir((dir) => {

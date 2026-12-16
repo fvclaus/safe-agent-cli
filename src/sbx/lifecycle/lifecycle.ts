@@ -17,7 +17,7 @@ import { promptRecreate } from './recreate-prompt.js';
 import { sandboxHome } from './sandbox-home.js';
 import { requireOk, runCommand, runInherit } from './sbx-cli.js';
 import { commitSandboxSettings, emptySettingsPlan, planHostSettings, readHostSettings } from './settings-plan.js';
-import { info, ok, progress, runSteps, skip, stage, warn } from './stage-log.js';
+import { info, ok, runSteps, skip, stage, warn } from './stage-log.js';
 import { ensureTemplate } from './template.js';
 
 // The built-in sbx lifecycle of sbx-claude-code, in stages:
@@ -68,7 +68,7 @@ export function staleReasons(
 }
 
 async function createSandbox(stateDir: string, project: ResolvedProject, dockerfileHash: string, mounts: string[]): Promise<void> {
-  progress(`creating sandbox ${project.sandboxName} from ${project.image}`);
+  info(`creating sandbox ${project.sandboxName} from ${project.image}`);
   requireOk(
     await runCommand([
       'sbx', 'create', '--skills', 'readwrite', '--name', project.sandboxName, '--template', project.image, 'claude', ...mounts,
@@ -95,7 +95,7 @@ async function recreateIfStale(stateDir: string, project: ResolvedProject, docke
     warn(`sandbox ${project.sandboxName} kept as it is: ${reasons.join('; ')}`);
     return;
   }
-  progress(`removing sandbox ${project.sandboxName}`);
+  info(`removing sandbox ${project.sandboxName}`);
   requireOk(await runCommand(['sbx', 'rm', '--force', project.sandboxName]), 'sbx rm');
   await createSandbox(stateDir, project, dockerfileHash, mounts);
 }
@@ -113,7 +113,7 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
   const { mounts, warnings: mountWarnings } = desiredMounts(project.projectRoot, home);
 
   const probe = await stage('probe', async () => {
-    progress('asking at once: claude-generic hub, network policy, sandbox list, image store');
+    info('asking at once: claude-generic hub, network policy, sandbox list, image store');
     const started = {
       claudeGenericHub: detectClaudeGenericHub(),
       policy: networkPolicyStatus(),
@@ -138,7 +138,7 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
   });
 
   await stage('wake', async () => {
-    progress(`resolving $HOME in sandbox ${name} (starts it when stopped)`);
+    info(`resolving $HOME in sandbox ${name} (starts it when stopped)`);
     info(`sandbox home: ${await sandboxHome(name)}`);
   });
 
@@ -189,7 +189,7 @@ export async function launchClaude(prepared: PreparedSandbox, project: ResolvedP
         'sbx', 'run', '--name', prepared.sandboxName, '-w', project.launchDir, ...prepared.envArgs, 'claude',
         ...(claudeArgs.length > 0 ? ['--', ...claudeArgs] : []),
       ];
-      progress(cmd.join(' '));
+      info(cmd.join(' '));
       await pushLaunchLog(prepared.sandboxName);
       return runInherit(cmd);
     },

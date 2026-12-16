@@ -84,7 +84,7 @@ export function updateClaudeCode(log: (msg: string) => void, options: UpdateClau
     warn(log, `could not read ${statePath}: ${e instanceof Error ? e.message : String(e)}`);
   }
 
-  log('>> Running claude update');
+  log(chalk.bold('INFO:') + ' running claude update');
   const result = (options.run ?? runClaudeUpdate)();
   if (result.output !== '') log(result.output);
   if (result.error !== undefined) {

@@ -7,9 +7,9 @@ export const AUTO_CLOSE_MS = 30_000
 export const PANE_ID = 'launch-log'
 export const PANE_TITLE = 'Launch log'
 
-const LEVELS = ['ok', 'info', 'warning', 'error', 'skip', 'progress']
+const LEVELS = ['ok', 'info', 'warning', 'error', 'skip']
 
-/** @typedef {'ok' | 'info' | 'warning' | 'error' | 'skip' | 'progress'} Level */
+/** @typedef {'ok' | 'info' | 'warning' | 'error' | 'skip'} Level */
 /** @typedef {{ level: Level, text: string }} Entry */
 /** @typedef {{ level: Level, text: string }} Line */
 /**
@@ -84,7 +84,7 @@ export function consumedText(raw) {
 /**
  * Text props for a level's label (`OK:`, `WARNING:`, ...), the way the
  * launcher's terminal output colors it: bold, in a theme color for ok,
- * warning and error, cyan for progress, yellow for skip, dim for info.
+ * warning and error, yellow for skip, dim for info.
  * @param {Level} level
  * @returns {{ bold?: boolean, color?: string, dimColor?: boolean }}
  */
@@ -93,11 +93,10 @@ export function labelStyle(level) {
   if (level === 'warning') return { bold: true, color: 'warning' }
   if (level === 'error') return { bold: true, color: 'error' }
   if (level === 'skip') return { bold: true, color: 'warning' }
-  if (level === 'progress') return { bold: true, color: 'cyan' }
   return { dimColor: true }
 }
 
-const LABEL = /^(OK:|WARNING:|ERROR:|INFO:|SKIP:|>>)(.*)$/s
+const LABEL = /^(OK:|WARNING:|ERROR:|INFO:|SKIP:)(.*)$/s
 
 /**
  * A line split into its leading label and the plain rest. Text without a
@@ -120,7 +119,7 @@ function plural(count, noun) {
   return `${count} ${noun}${count === 1 ? '' : 's'}`
 }
 
-const LEVEL_PREFIX = /^(\s*)(?:OK:|WARNING:|ERROR:|INFO:|SKIP:|>>)\s?/
+const LEVEL_PREFIX = /^(\s*)(?:OK:|WARNING:|ERROR:|INFO:|SKIP:)\s?/
 
 /**
  * The entry's text without the level prefix the level column already shows;
