@@ -1,5 +1,5 @@
-import chalk from 'chalk';
 import { claudeLocalSettingsPath, updateClaudeLocalSettings } from './claude-local-settings.js';
+import type { Log } from './launch-log.js';
 
 // Claude Code saves a `/model` pick as `model` in the user's global
 // ~/.claude/settings.json, shared across every project — so a model picked in
@@ -11,7 +11,7 @@ import { claudeLocalSettingsPath, updateClaudeLocalSettings } from './claude-loc
 // `defaultClaudeModel` nothing is written.
 export function ensureDefaultModel(
   defaultModel: string | undefined,
-  log: (msg: string) => void,
+  log: Log,
   cwd: string = process.cwd(),
 ): void {
   if (defaultModel === undefined) return;
@@ -24,6 +24,6 @@ export function ensureDefaultModel(
   }, cwd);
 
   if (seeded) {
-    log(chalk.bold.green('OK:') + ` defaulted model to "${defaultModel}" in ${claudeLocalSettingsPath(cwd)}`);
+    log('ok', `defaulted model to "${defaultModel}" in ${claudeLocalSettingsPath(cwd)}`);
   }
 }

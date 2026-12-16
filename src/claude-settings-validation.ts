@@ -1,4 +1,3 @@
-import chalk from 'chalk';
 import { Ajv, type ErrorObject, type ValidateFunction } from 'ajv';
 import ajvFormats from 'ajv-formats';
 import { existsSync, readFileSync } from 'node:fs';
@@ -12,6 +11,7 @@ import {
   type ClaudeVersionResult,
 } from './claude-settings-schema-cache.js';
 import { applySchemaOverlay } from './claude-settings-schema-overlay.js';
+import type { Log } from './launch-log.js';
 
 // Claude Code silently ignores a settings file it can't parse, and silently
 // drops keys or values its schema doesn't accept — so a typo in a sandbox or
@@ -182,7 +182,7 @@ function describeSchemaSource(source: SchemaSource | undefined): string {
 export async function verifyClaudeSettingsOrExit(
   paths: string[],
   skipSchema: boolean,
-  log: (msg: string) => void,
+  log: Log,
 ): Promise<void> {
   const result = await validateClaudeSettingsFiles(paths, {
     skipSchema,
@@ -190,20 +190,20 @@ export async function verifyClaudeSettingsOrExit(
     cachePath: claudeSettingsSchemaCachePath(),
   });
   if (result.claudeVersionUnknown !== undefined) {
-    log(chalk.bold.blue('INFO:') + ` ${result.claudeVersionUnknown} — fetching the settings schema without the cache`);
+    log('info', `${result.claudeVersionUnknown} — fetching the settings schema without the cache`);
   }
-  for (const w of result.warnings) log(chalk.bold.yellow('WARNING:') + ` ${w}`);
+  for (const w of result.warnings) log('warning', w);
   if (result.errors.length === 0) {
     log(
-      chalk.bold.green('OK:') +
-        (skipSchema
-          ? ` settings JSON syntax valid (schema check skipped via ${SKIP_SETTINGS_SCHEMA_FLAG})`
-          : ` settings valid against schema${describeSchemaSource(result.schemaSource)}`),
+      'ok',
+      (skipSchema
+        ? `settings JSON syntax valid (schema check skipped via ${SKIP_SETTINGS_SCHEMA_FLAG})`
+        : `settings valid against schema${describeSchemaSource(result.schemaSource)}`),
     );
     return;
   }
-  for (const e of result.errors) log(chalk.bold.red('ERROR:') + ` ${e}`);
-  log('Claude Code silently ignores malformed settings — fix them before launching.');
-  if (!skipSchema) log(`To launch anyway, pass ${SKIP_SETTINGS_SCHEMA_FLAG} (syntax is still checked).`);
+  for (const e of result.errors) log('error', e);
+  log('error', 'Claude Code silently ignores malformed settings — fix them before launching.');
+  if (!skipSchema) log('error', `To launch anyway, pass ${SKIP_SETTINGS_SCHEMA_FLAG} (syntax is still checked).`);
   process.exit(1);
 }

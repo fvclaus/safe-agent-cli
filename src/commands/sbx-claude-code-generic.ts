@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-import chalk from 'chalk';
 import { log } from '../launch-log.js';
 import { SKIP_SETTINGS_SCHEMA_FLAG } from '../claude-settings-validation.js';
 import { genericScriptArgs, requireGenericScript, runGenericScript } from '../sbx/generic-script.js';
@@ -117,12 +116,12 @@ async function main(): Promise<void> {
   });
 
   const scriptArgs = genericScriptArgs(args.launchCommand, copyArgs);
-  log(chalk.bold('INFO:') + ` running ${genericScript} ${scriptArgs.join(' ')}`);
+  log('info', `running ${genericScript} ${scriptArgs.join(' ')}`);
   runGenericScript(genericScript, scriptArgs);
 }
 
 main().catch((e: unknown) => {
   const msg = e instanceof Error ? e.message : String(e);
-  process.stderr.write(`ERROR: ${msg}\n`);
+  log('error', msg);
   process.exit(1);
 });

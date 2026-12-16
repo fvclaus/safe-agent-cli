@@ -1,10 +1,10 @@
-import chalk from 'chalk';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { claudeLocalSettingsPath, readClaudeLocalSettings, updateClaudeLocalSettings } from './claude-local-settings.js';
 import { promptEffortLevelUpdate, type EffortLevelUpdateChoice, type EffortLevelUpdatePromptProps } from './default-effort-level-prompt.js';
 import { loadLocalState, localStatePath, writeLocalStateKey } from './local-state.js';
+import type { Log } from './launch-log.js';
 
 // `/effort` saves its pick per model in the user's ~/.claude/settings.json
 // (modelSettings.<model>.effortLevel), shared across every project, so an
@@ -101,13 +101,12 @@ function defaultDeps(): DefaultEffortLevelDeps {
 
 function readGlobalEffortLevel(
   globalSettingsPath: string,
-  log: (msg: string) => void,
+  log: Log,
   exit: (code: number) => never,
 ): string {
   const fail = (reason: string): never => {
     log(
-      chalk.bold.red('ERROR:') +
-        ` ${reason}. safe-agent-cli copies its top-level effortLevel into every project's ` +
+      'error', `${reason}. safe-agent-cli copies its top-level effortLevel into every project's ` +
         '.claude/settings.local.json as the default effort level; add one, e.g. "effortLevel": "high".',
     );
     return exit(1);
@@ -126,20 +125,20 @@ function readGlobalEffortLevel(
   return effortLevel;
 }
 
-function loadDeclined(statePath: string, log: (msg: string) => void): Record<string, unknown> {
+function loadDeclined(statePath: string, log: Log): Record<string, unknown> {
   const { state, warning } = loadLocalState(statePath);
-  if (warning !== undefined) log(chalk.bold.yellow('WARNING:') + ` ${warning}`);
+  if (warning !== undefined) log('warning', warning);
   const declined = state[DECLINED_EFFORT_LEVEL_UPDATES_KEY];
   return isObject(declined) ? declined : {};
 }
 
-function saveDeclined(statePath: string, declined: Record<string, unknown>, log: (msg: string) => void): void {
+function saveDeclined(statePath: string, declined: Record<string, unknown>, log: Log): void {
   const warning = writeLocalStateKey(statePath, DECLINED_EFFORT_LEVEL_UPDATES_KEY, declined);
-  if (warning !== undefined) log(chalk.bold.yellow('WARNING:') + ` ${warning}`);
+  if (warning !== undefined) log('warning', warning);
 }
 
 export async function ensureDefaultEffortLevel(
-  log: (msg: string) => void,
+  log: Log,
   overrides: Partial<DefaultEffortLevelDeps> = {},
 ): Promise<void> {
   const deps = { ...defaultDeps(), ...overrides };
@@ -153,7 +152,7 @@ export async function ensureDefaultEffortLevel(
   if (differences.length === 0) {
     if (localSettings['effortLevel'] !== undefined) return;
     updateClaudeLocalSettings(log, settings => applyEffortLevel(settings, globalEffortLevel), deps.cwd);
-    log(chalk.bold.green('OK:') + ` defaulted effortLevel to "${globalEffortLevel}" in ${localSettingsPath}`);
+    log('ok', `defaulted effortLevel to "${globalEffortLevel}" in ${localSettingsPath}`);
     return;
   }
 
@@ -163,14 +162,13 @@ export async function ensureDefaultEffortLevel(
 
   const choice = await deps.prompt({ globalEffortLevel, differences });
   if (choice === 'abort') {
-    log(chalk.bold.red('ERROR:') + ' aborted at the effort level question.');
+    log('error', 'aborted at the effort level question.');
     return deps.exit(1);
   }
   if (choice === 'keep') {
     saveDeclined(deps.statePath, { ...declined, [deps.cwd]: globalEffortLevel }, log);
     log(
-      chalk.bold.yellow('SKIP:') +
-        ` kept this project's effort settings in ${localSettingsPath}; asked again once the global ` +
+      'skip', `kept this project's effort settings in ${localSettingsPath}; asked again once the global ` +
         `effortLevel changes from "${globalEffortLevel}"`,
     );
     return;
@@ -182,7 +180,6 @@ export async function ensureDefaultEffortLevel(
     saveDeclined(deps.statePath, rest, log);
   }
   log(
-    chalk.bold.green('OK:') +
-      ` set effortLevel to "${globalEffortLevel}" and removed per-model effortLevel entries in ${localSettingsPath}`,
+    'ok', `set effortLevel to "${globalEffortLevel}" and removed per-model effortLevel entries in ${localSettingsPath}`,
   );
 }

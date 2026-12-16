@@ -1,4 +1,3 @@
-import chalk from 'chalk';
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
@@ -45,7 +44,7 @@ function ensureClaudeStubDirs(): void {
     const gitkeep = join(dir, '.gitkeep');
     if (!existsSync(gitkeep)) writeFileSync(gitkeep, '', 'utf8');
   }
-  log(chalk.bold.green('OK:') + ` ensured .claude/{${CLAUDE_MASKED_DIRS.join(',')}}/ exist with .gitkeep`);
+  log('ok', `ensured .claude/{${CLAUDE_MASKED_DIRS.join(',')}}/ exist with .gitkeep`);
 }
 
 // The sandbox leaves bind-mount stubs in the working tree on every launch (see
@@ -101,7 +100,7 @@ function ensureGitignoreStubs(): void {
 
   const sep = existing.length === 0 ? '' : existing.endsWith('\n') ? '\n' : '\n\n';
   writeFileSync(gitignorePath, existing + sep + blocks.join('\n\n') + '\n', 'utf8');
-  log(chalk.bold.green('OK:') + ` added ${added} pattern(s) to ${gitignorePath}`);
+  log('ok', `added ${added} pattern(s) to ${gitignorePath}`);
 }
 
 function ensureProjectSettingsJson(): void {
@@ -112,7 +111,7 @@ function ensureProjectSettingsJson(): void {
     try {
       settings = JSON.parse(readFileSync(settingsPath, 'utf8')) as Record<string, unknown>;
     } catch (e) {
-      log(chalk.bold.red('ERROR:') + ` Could not parse ${settingsPath}: ${e instanceof Error ? e.message : String(e)}`);
+      log('error', `Could not parse ${settingsPath}: ${e instanceof Error ? e.message : String(e)}`);
       process.exit(1);
     }
   }
@@ -132,7 +131,7 @@ function ensureProjectSettingsJson(): void {
 
   mkdirSync(join(process.cwd(), '.claude'), { recursive: true });
   writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n', 'utf8');
-  log(chalk.bold.green('OK:') + ` sandbox.filesystem set in ${settingsPath}`);
+  log('ok', `sandbox.filesystem set in ${settingsPath}`);
 }
 
 // safe-chain's install dirs are absolute and user-specific (e.g.
@@ -149,7 +148,7 @@ function ensureUserSafeChainReadAccess(): void {
   const home = homedir();
   const settingsPath = join(home, '.claude', 'settings.json');
   if (!existsSync(settingsPath)) {
-    log(chalk.bold.red('ERROR:') + ` ${settingsPath} not found — it is needed for the safe-chain sandbox read-access setup.`);
+    log('error', `${settingsPath} not found — it is needed for the safe-chain sandbox read-access setup.`);
     process.exit(1);
   }
 
@@ -157,7 +156,7 @@ function ensureUserSafeChainReadAccess(): void {
   try {
     settings = JSON.parse(readFileSync(settingsPath, 'utf8')) as Record<string, unknown>;
   } catch (e) {
-    log(chalk.bold.red('ERROR:') + ` Could not parse ${settingsPath}: ${e instanceof Error ? e.message : String(e)}`);
+    log('error', `Could not parse ${settingsPath}: ${e instanceof Error ? e.message : String(e)}`);
     process.exit(1);
   }
 
@@ -175,7 +174,7 @@ function ensureUserSafeChainReadAccess(): void {
   settings['sandbox'] = sandbox;
   writeFileSync(settingsPath, JSON.stringify(settings, null, 2) + '\n', 'utf8');
   const added = merged.slice(allowRead.length);
-  log(chalk.bold.green('OK:') + ` granted sandbox read access to safe-chain in ${settingsPath}: ${added.join(', ')}`);
+  log('ok', `granted sandbox read access to safe-chain in ${settingsPath}: ${added.join(', ')}`);
 }
 
 // rtk (https://github.com/rtk-ai/rtk) rewrites Bash calls through a PreToolUse
@@ -186,12 +185,12 @@ function ensureUserSafeChainReadAccess(): void {
 function verifyRtkInitialized(): void {
   const failures = rtkInitializationFailures();
   if (failures.length === 0) {
-    log(chalk.bold.green('OK:') + ' rtk is initialized');
+    log('ok', 'rtk is initialized');
     return;
   }
-  log(chalk.bold.red('ERROR:') + ' checkRtk is enabled but rtk is not properly initialized:');
-  for (const f of failures) log(`  - ${f}`);
-  log('Fix with: rtk init -g   (see https://github.com/rtk-ai/rtk)');
+  log('error', 'checkRtk is enabled but rtk is not properly initialized:');
+  for (const f of failures) log('error', `  - ${f}`);
+  log('error', 'Fix with: rtk init -g   (see https://github.com/rtk-ai/rtk)');
   process.exit(1);
 }
 
@@ -201,10 +200,9 @@ function verifyRtkWriteAccess(): void {
 
   const settingsPath = join(homedir(), '.claude', 'settings.json');
   log(
-    chalk.bold.red('ERROR:') +
-      ` checkRtk is enabled but ${settingsPath} is missing sandbox write access for: ${missing.join(', ')}`,
+    'error', `checkRtk is enabled but ${settingsPath} is missing sandbox write access for: ${missing.join(', ')}`,
   );
-  log(`  Add to sandbox.filesystem.allowWrite: ${JSON.stringify(missing)}`);
+  log('error', `  Add to sandbox.filesystem.allowWrite: ${JSON.stringify(missing)}`);
   process.exit(1);
 }
 
@@ -217,8 +215,7 @@ function warnIfGlobalClaudeMdExists(): void {
   const path = join(homedir(), '.claude', 'CLAUDE.md');
   if (existsSync(path)) {
     log(
-      chalk.bold.yellow('WARNING:') +
-        ` ${path} exists — its content is separate from the fragments in claudeFragmentsDir and won't appear in the generated CLAUDE.local.md.`,
+      'warning', `${path} exists — its content is separate from the fragments in claudeFragmentsDir and won't appear in the generated CLAUDE.local.md.`,
     );
   }
 }
@@ -272,8 +269,7 @@ export function missingGitExcludedCommands(files: SandboxSettingsFile[], rtk: bo
 // Without it the tool is present but undiscoverable, so the launch stops.
 function abortGithubEnabledWithoutFragments(): never {
   log(
-    chalk.bold.red('ERROR:') +
-      ' --gh is enabled but claudeFragmentsDir is not configured — the agent has no way to learn ' +
+    'error', '--gh is enabled but claudeFragmentsDir is not configured — the agent has no way to learn ' +
       'about git-sandboxed (a git wrapper that authenticates with GITHUB_TOKEN). Configure ' +
       'claudeFragmentsDir in ~/.config/safe-agent-cli/settings.json to surface its usage instructions.',
   );
@@ -292,11 +288,10 @@ function generateClaudeLocalMdOrExit(
   try {
     const result = generateClaudeLocalMd(dir, process.cwd(), { isolation: 'proxy', ...launch });
     log(
-      chalk.bold.green('OK:') +
-        ` generated CLAUDE.local.md from ${formatGenerateSummary(result, dir)}`,
+      'ok', `generated CLAUDE.local.md from ${formatGenerateSummary(result, dir)}`,
     );
   } catch (e) {
-    log(chalk.bold.red('ERROR:') + ` failed to generate CLAUDE.local.md: ${e instanceof Error ? e.message : String(e)}`);
+    log('error', `failed to generate CLAUDE.local.md: ${e instanceof Error ? e.message : String(e)}`);
     process.exit(1);
   }
 }
@@ -358,8 +353,7 @@ export const claudeCodeAdapter: AgentAdapter = {
           ? " ('rtk git *' because the rtk hook rewrites bare `git …` to `rtk git …`)"
           : '';
         log(
-          chalk.bold.red('ERROR:') +
-            ' GITHUB_TOKEN is masked in this sandbox (sandbox.credentials.envVars), and excludedCommands lacks ' +
+          'error', 'GITHUB_TOKEN is masked in this sandbox (sandbox.credentials.envVars), and excludedCommands lacks ' +
             missingGitExclusions.map(e => `'${e}'`).join(' and ') + rtkReason +
             ' — the agent would have no working fallback for push, fetch, clone, or pull. Add them to ' +
             'excludedCommands in one of your settings.json files, or remove the GITHUB_TOKEN mask entry.',

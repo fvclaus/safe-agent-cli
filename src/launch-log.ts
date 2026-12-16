@@ -1,11 +1,12 @@
+import chalk from 'chalk';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 
 // Every status line the launcher prints before Claude Code starts goes through
-// `log`: it still writes to stderr (so a failed launch is readable in the
-// terminal), and keeps a copy that the launch-log mod (./launch-log-plugin)
+// `log`, which starts each line with its level's label. It writes to stderr
+// (so a failed launch is readable in the terminal) and keeps a copy that the launch-log mod (./launch-log-plugin)
 // shows inside the session. Claude Code's fullscreen renderer uses the
 // alternate screen, which hides everything printed before it started.
 
@@ -32,38 +33,49 @@ export interface LaunchLogFile {
   entries: LaunchLogEntry[];
 }
 
-const PREFIX_LEVELS: ReadonlyArray<readonly [string, LaunchLogLevel]> = [
-  ['OK:', 'ok'],
-  ['WARNING:', 'warning'],
-  ['ERROR:', 'error'],
-  ['INFO:', 'info'],
-  ['SKIP:', 'skip'],
-];
+/** Every line's leading label. */
+export const LEVEL_LABELS: Readonly<Record<LaunchLogLevel, string>> = {
+  ok: 'OK:',
+  info: 'INFO:',
+  warning: 'WARNING:',
+  error: 'ERROR:',
+  skip: 'SKIP:',
+};
 
-/** The level a log line announces through its leading `OK:` / `WARNING:` / ... prefix; unprefixed lines are `info`. */
-export function levelOfLine(line: string): LaunchLogLevel {
-  const text = stripVTControlCharacters(line).trimStart();
-  for (const [prefix, level] of PREFIX_LEVELS) {
-    if (text.startsWith(prefix)) return level;
-  }
-  return 'info';
-}
+// The terminal's label colors. The mod colors its labels to match (labelStyle in
+// ./launch-log-plugin/hooks/launch-log.js).
+const LABEL_COLORS: Readonly<Record<LaunchLogLevel, (text: string) => string>> = {
+  ok: chalk.bold.green,
+  info: chalk.bold.blueBright,
+  warning: chalk.bold.yellow,
+  error: chalk.bold.red,
+  skip: chalk.bold.gray,
+};
 
-/** One entry per non-blank line, colors stripped. */
-export function entriesFromMessage(msg: string): LaunchLogEntry[] {
+/** Writes one status line, or several: every line of `msg` gets the level's label, blank lines are dropped. */
+export type Log = (level: LaunchLogLevel, msg: string) => void;
+
+/** The non-blank lines of `msg`, trimmed at the end. */
+function messageLines(msg: string): string[] {
   return msg
     .split('\n')
-    .map((line) => stripVTControlCharacters(line).trimEnd())
-    .filter((text) => text.trim() !== '')
-    .map((text) => ({ level: levelOfLine(text), text }));
+    .map((line) => line.trimEnd())
+    .filter((line) => stripVTControlCharacters(line).trim() !== '');
+}
+
+/** The lines `log` writes for `msg`, labeled and without colors: the text of its launch-log entries. */
+export function plainLines(level: LaunchLogLevel, msg: string): string[] {
+  return messageLines(msg).map((line) => `${LEVEL_LABELS[level]} ${stripVTControlCharacters(line)}`);
 }
 
 const entries: LaunchLogEntry[] = [];
 
-export function log(msg: string): void {
-  process.stderr.write(msg + '\n');
-  entries.push(...entriesFromMessage(msg));
-}
+export const log: Log = (level, msg) => {
+  for (const line of messageLines(msg)) {
+    process.stderr.write(`${LABEL_COLORS[level](LEVEL_LABELS[level])} ${line}\n`);
+  }
+  entries.push(...plainLines(level, msg).map((text) => ({ level, text })));
+};
 
 export function launchLogEntries(): readonly LaunchLogEntry[] {
   return entries;

@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ensureDefaultModel } from '../src/default-model.js';
+import { plainLines } from '../src/launch-log.js';
 
 describe('ensureDefaultModel', () => {
   function withProject(
@@ -29,7 +30,7 @@ describe('ensureDefaultModel', () => {
   test('writes the default model when the project has no settings.local.json', () => {
     withProject({}, (project) => {
       const logged: string[] = [];
-      ensureDefaultModel('opus', (msg) => logged.push(msg), project);
+      ensureDefaultModel('opus', (level, msg) => logged.push(plainLines(level, msg).join('\n')), project);
       expect(readLocal(project)['model']).toBe('opus');
       expect(logged).toHaveLength(1);
       expect(logged[0]).toContain('defaulted model to "opus"');
@@ -68,7 +69,7 @@ describe('ensureDefaultModel', () => {
     );
     withProject({ local }, (project) => {
       const logged: string[] = [];
-      ensureDefaultModel('opus', (msg) => logged.push(msg), project);
+      ensureDefaultModel('opus', (level, msg) => logged.push(plainLines(level, msg).join('\n')), project);
       expect(readFileSync(localPath(project), 'utf8')).toBe(local);
       expect(logged).toEqual([]);
     });

@@ -7,6 +7,7 @@ import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import type { Log } from '../launch-log.js';
 
 $.verbose = false;
 
@@ -46,7 +47,7 @@ interface GcpPromptApi {
 
 interface GcpSetupOptions {
   args: GcpCliArgs;
-  log: (msg: string) => void;
+  log: Log;
   abortIfSnap: (binary: string, installHint: string) => void;
   prompt: GcpPromptApi;
 }
@@ -98,17 +99,17 @@ export async function setupGcpIntegration({
   if (args.project !== undefined) {
     projectId = args.project;
   } else {
-    log('Fetching GCP project list…');
+    log('info', 'fetching the GCP project list…');
     const { projects, error: listError } = await listProjects();
     if (listError) {
-      log(chalk.bold.yellow('WARNING:') + ' Could not list projects — enter project ID manually.');
-      log(chalk.bold.yellow('REASON:') + ' ' + listError);
+      log('warning', 'Could not list projects — enter project ID manually.');
+      log('warning', `reason: ${listError}`);
     }
     const folderName = basename(process.cwd()).toLowerCase();
     const initialValue = projects.find(p => p.toLowerCase().startsWith(folderName)) ?? '';
     projectId = await prompt.selectProject(projects, initialValue);
     if (!projectId) {
-      log(chalk.bold.red('Aborted.'));
+      log('error', 'aborted.');
       process.exit(1);
     }
   }
@@ -116,16 +117,16 @@ export async function setupGcpIntegration({
   const saName = args.serviceAccount ?? 'claude-code';
   const sa = `${saName}@${projectId}.iam.gserviceaccount.com`;
 
-  log(`\nChecking for service account ${chalk.bold(sa)}…`);
+  log('info', `checking for service account ${chalk.bold(sa)}…`);
   try {
     await $`gcloud iam service-accounts describe ${sa} --project=${projectId}`;
   } catch {
-    log(chalk.bold.red('ERROR:') + ` Service account ${sa} not found in project ${projectId}.`);
+    log('error', `Service account ${sa} not found in project ${projectId}.`);
     process.exit(1);
   }
-  log(chalk.bold.green('OK:') + ' Service account found.');
+  log('ok', 'Service account found.');
 
-  log(`\nRoles assigned to ${sa}:`);
+  log('info', `roles assigned to ${sa}:`);
   let roles: string[] = [];
   try {
     const filter = `bindings.members:serviceAccount:${sa}`;
@@ -136,28 +137,26 @@ export async function setupGcpIntegration({
   }
 
   if (roles.length === 0) {
-    log(chalk.bold.yellow('WARNING:') + ' No project-level roles found for this service account.');
+    log('warning', 'No project-level roles found for this service account.');
   } else {
     for (const role of roles) {
-      log(`  • ${role}`);
+      log('info', `  • ${role}`);
     }
   }
 
   if (!roles.includes('roles/run.admin')) {
-    log(`\n${chalk.bold.blue('INFO:')} To deploy to Cloud Run, grant run.admin:`);
-    log(`  gcloud projects add-iam-policy-binding ${projectId} \\`);
-    log(`    --member="serviceAccount:${sa}" \\`);
-    log(`    --role="roles/run.admin"`);
+    log('info', 'To deploy to Cloud Run, grant run.admin:');
+    log('info', `  gcloud projects add-iam-policy-binding ${projectId} --member="serviceAccount:${sa}" --role="roles/run.admin"`);
   }
 
   let confirmed = false;
   confirmed = await prompt.confirmAccess('Proceed with this access level?');
   if (!confirmed) {
-    log(chalk.bold.red('Aborted.'));
+    log('error', 'aborted.');
     process.exit(1);
   }
 
-  log(`\nGenerating access token for ${sa}…`);
+  log('info', `generating an access token for ${sa}…`);
   let gcpToken: string;
   try {
     const out = await $`gcloud auth print-access-token --impersonate-service-account=${sa}`;
@@ -170,17 +169,17 @@ export async function setupGcpIntegration({
     } catch {
       // ignore
     }
-    log(chalk.bold.red('ERROR:') + ' Failed to generate access token.');
-    log('To grant impersonation rights, run:\n');
-    log(`  gcloud iam service-accounts add-iam-policy-binding ${sa} \\`);
-    log(`    --member="user:${currentAccount}" \\`);
-    log(`    --role="roles/iam.serviceAccountTokenCreator" \\`);
-    log(`    --project="${projectId}" \\`);
-    log(`    --account="${currentAccount}"\n`);
+    log('error', 'Failed to generate access token.');
+    log('error', 'To grant impersonation rights, run:');
+    log(
+      'error',
+      `  gcloud iam service-accounts add-iam-policy-binding ${sa} --member="user:${currentAccount}"` +
+        ` --role="roles/iam.serviceAccountTokenCreator" --project="${projectId}" --account="${currentAccount}"`,
+    );
     process.exit(1);
   }
 
-  log('Enabling required APIs…');
+  log('info', 'enabling the required APIs…');
   let apiEnabled = false;
   try {
     const out = await $`gcloud services list --enabled --project=${projectId} --filter=${'config.name=cloudresourcemanager.googleapis.com'} --format=${'value(config.name)'}`;
@@ -192,11 +191,11 @@ export async function setupGcpIntegration({
     try {
       await $`gcloud services enable cloudresourcemanager.googleapis.com --project=${projectId}`;
     } catch {
-      log(chalk.bold.red('ERROR:') + ' Could not enable cloudresourcemanager.googleapis.com (insufficient permissions, or the API service is unavailable).');
+      log('error', 'Could not enable cloudresourcemanager.googleapis.com (insufficient permissions, or the API service is unavailable).');
       process.exit(1);
     }
   }
-  log(chalk.bold.green('OK:') + ' cloudresourcemanager.googleapis.com');
+  log('ok', 'cloudresourcemanager.googleapis.com');
 
   const gcpConfigDir = mkdtempSync(join(tmpdir(), 'safe-agent-cli-gcp-'));
   mkdirSync(join(gcpConfigDir, 'configurations'), { recursive: true });
@@ -239,8 +238,8 @@ export async function setupGcpIntegration({
     { mode: 0o600 },
   );
 
-  log(chalk.bold.green('Environment ready.') + ` gcloud config: ${gcpConfigDir}`);
-  log(chalk.bold.green('OK:') + ` ADC configured via ${sa} (valid until ${tokenExpiry} UTC).`);
+  log('ok', `environment ready, gcloud config: ${gcpConfigDir}`);
+  log('ok', `ADC configured via ${sa} (valid until ${tokenExpiry} UTC).`);
 
   return {
     credentialEnv: {

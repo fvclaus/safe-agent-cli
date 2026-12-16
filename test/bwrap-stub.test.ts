@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,6 +13,7 @@ import {
   verifyBwrapStubOrExit,
   type PathInfo,
 } from '../src/bwrap-stub.js';
+import { type Log, plainLines } from '../src/launch-log.js';
 
 class Exit extends Error {
   constructor(readonly code: number) {
@@ -33,7 +35,7 @@ describe('bwrap stub', () => {
     if (real === undefined) return undefined;
     return { ...real, uid: 0, mode: 0o755, ...overrides.get(p) };
   };
-  const log = (msg: string) => lines.push(msg);
+  const log: Log = (level, msg) => lines.push(plainLines(level, msg).join('\n'));
   const exit = (code: number): never => {
     throw new Exit(code);
   };
@@ -108,7 +110,11 @@ describe('bwrap stub', () => {
     const out = lines.join('\n');
     expect(out).toContain(`${stub()} does not exist`);
     expect(out).toContain(`sudo install -d -o root -g root -m 0755 '${root}' '${stubDir()}'`);
-    expect(out).toContain(`sudo tee '${stub()}' >/dev/null <<'EOF'\n${bwrapStubContent(shim)}EOF`);
+    const tee = ` | sudo tee '${stub()}' >/dev/null`;
+    const install = lines.flatMap((l) => l.split('\n')).find((l) => l.endsWith(tee));
+    if (install === undefined) throw new Error(`no line ending in${tee}`);
+    const printed = spawnSync('sh', ['-c', install.slice('ERROR: '.length, -tee.length)], { encoding: 'utf8' });
+    expect(printed.stdout).toBe(bwrapStubContent(shim));
     expect(out).toContain(`sudo chmod 0755 '${stub()}'`);
   });
 

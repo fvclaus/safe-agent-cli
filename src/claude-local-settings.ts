@@ -1,6 +1,6 @@
-import chalk from 'chalk';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Log } from './launch-log.js';
 
 export function claudeLocalSettingsPath(cwd: string = process.cwd()): string {
   return join(cwd, '.claude', 'settings.local.json');
@@ -9,7 +9,7 @@ export function claudeLocalSettingsPath(cwd: string = process.cwd()): string {
 // The project's (host-side) .claude/settings.local.json, or an empty object
 // when there is none. A file that cannot be parsed aborts the launch.
 export function readClaudeLocalSettings(
-  log: (msg: string) => void,
+  log: Log,
   cwd: string = process.cwd(),
 ): Record<string, unknown> {
   const settingsPath = claudeLocalSettingsPath(cwd);
@@ -17,7 +17,7 @@ export function readClaudeLocalSettings(
   try {
     return JSON.parse(readFileSync(settingsPath, 'utf8')) as Record<string, unknown>;
   } catch (e) {
-    log(chalk.bold.red('ERROR:') + ` Could not parse ${settingsPath}: ${e instanceof Error ? e.message : String(e)}`);
+    log('error', `Could not parse ${settingsPath}: ${e instanceof Error ? e.message : String(e)}`);
     process.exit(1);
   }
 }
@@ -29,7 +29,7 @@ export function readClaudeLocalSettings(
 // some projects require their settings formatted a specific way. A file that
 // cannot be parsed aborts the launch.
 export function updateClaudeLocalSettings(
-  log: (msg: string) => void,
+  log: Log,
   mutate: (settings: Record<string, unknown>) => void,
   cwd: string = process.cwd(),
 ): boolean {

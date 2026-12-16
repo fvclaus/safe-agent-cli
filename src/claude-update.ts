@@ -1,6 +1,6 @@
-import chalk from 'chalk';
 import { spawnSync } from 'node:child_process';
 import { loadLocalState, localStatePath, writeLocalStateKey } from './local-state.js';
+import type { Log } from './launch-log.js';
 
 export const SKIP_UPDATE_FLAG = '--skip-update';
 
@@ -55,8 +55,8 @@ export interface UpdateClaudeCodeOptions {
   run?: () => ClaudeUpdateResult;
 }
 
-function warn(log: (msg: string) => void, msg: string): void {
-  log(chalk.bold.yellow('WARNING:') + ` ${msg}`);
+function warn(log: Log, msg: string): void {
+  log('warning', msg);
 }
 
 /**
@@ -65,9 +65,9 @@ function warn(log: (msg: string) => void, msg: string): void {
  * the next launch. A failed update only warns: the installed Claude Code can
  * still be launched.
  */
-export function updateClaudeCode(log: (msg: string) => void, options: UpdateClaudeCodeOptions = {}): void {
+export function updateClaudeCode(log: Log, options: UpdateClaudeCodeOptions = {}): void {
   if (options.skip) {
-    log(chalk.bold.yellow('SKIP:') + ` claude update (${SKIP_UPDATE_FLAG})`);
+    log('skip', `claude update (${SKIP_UPDATE_FLAG})`);
     return;
   }
   const statePath = options.statePath ?? localStatePath();
@@ -77,16 +77,16 @@ export function updateClaudeCode(log: (msg: string) => void, options: UpdateClau
     const { state, warning } = loadLocalState(statePath);
     if (warning !== undefined) warn(log, warning);
     if (updatedToday(state[LAST_CLAUDE_UPDATE_KEY], now())) {
-      log(chalk.bold.yellow('SKIP:') + ' claude update (already ran today)');
+      log('skip', 'claude update (already ran today)');
       return;
     }
   } catch (e) {
     warn(log, `could not read ${statePath}: ${e instanceof Error ? e.message : String(e)}`);
   }
 
-  log(chalk.bold('INFO:') + ' running claude update');
+  log('info', 'running claude update');
   const result = (options.run ?? runClaudeUpdate)();
-  if (result.output !== '') log(result.output);
+  if (result.output !== '') log('info', result.output);
   if (result.error !== undefined) {
     warn(log, `claude update could not run: ${result.error.message}`);
     return;

@@ -1,12 +1,10 @@
-import chalk from 'chalk';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { log } from '../../launch-log.js';
+import { type LaunchLogLevel, log } from '../../launch-log.js';
 
 // The lifecycle runs in stages (probe, provision, wake, setup, commit,
 // launch), and the setup stage runs its steps at once, so their lines
 // interleave. Every line therefore carries `[stage/step]` after its level
-// prefix, which keeps the prefix first for the launch log's classification
-// (see levelOfLine). The names travel in an AsyncLocalStorage context: a
+// label. The names travel in an AsyncLocalStorage context: a
 // helper three calls deep logs under the step that awaited it.
 
 interface LogContext {
@@ -22,20 +20,26 @@ export function contextTag(ctx: LogContext | undefined = context.getStore()): st
   return `[${ctx.step ? `${ctx.stage}/${ctx.step}` : ctx.stage}] `;
 }
 
+/** Logs at `level`, with the context tag in front of every line of `message`. */
+function tagged(level: LaunchLogLevel, message: string): void {
+  const tag = contextTag();
+  log(level, message.split('\n').map((line) => `${tag}${line}`).join('\n'));
+}
+
 export function ok(message: string): void {
-  log(`${chalk.bold.green('OK:')} ${contextTag()}${message}`);
+  tagged('ok', message);
 }
 
 export function info(message: string): void {
-  log(`${chalk.bold('INFO:')} ${contextTag()}${message}`);
+  tagged('info', message);
 }
 
 export function warn(message: string): void {
-  log(`${chalk.bold.yellow('WARNING:')} ${contextTag()}${message}`);
+  tagged('warning', message);
 }
 
 export function skip(message: string): void {
-  log(`${chalk.bold.yellow('SKIP:')} ${contextTag()}${message}`);
+  tagged('skip', message);
 }
 
 function seconds(start: number): string {

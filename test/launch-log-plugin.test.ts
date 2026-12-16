@@ -153,7 +153,8 @@ describe('labelStyle', () => {
     expect(labelStyle('ok')).toEqual({ bold: true, color: 'success' });
     expect(labelStyle('warning')).toEqual({ bold: true, color: 'warning' });
     expect(labelStyle('error')).toEqual({ bold: true, color: 'error' });
-    expect(labelStyle('info')).toEqual({ dimColor: true });
+    expect(labelStyle('skip')).toEqual({ bold: true, color: 'inactive' });
+    expect(labelStyle('info')).toEqual({ bold: true, color: 'suggestion' });
   });
 });
 

@@ -197,8 +197,10 @@ starts. The launcher therefore keeps printing its status lines to stderr as befo
 readable in the terminal) and additionally hands them to a Claude Code mod, `src/launch-log-plugin/`:
 
 - Only in fullscreen: in the default renderer the mod does nothing (scrollback already holds the output).
-- Lines are classified by their `OK:` / `WARNING:` / `ERROR:` / `INFO:` / `SKIP:` prefix. The Ink prompt
-  screens are not part of it.
+- `log(level, msg)` starts every line of `msg` with its level's label, so no line goes without one: `OK:`
+  (green), `WARNING:` (yellow), `ERROR:` (red), `INFO:` (blue) or `SKIP:` (gray), the same colors in the terminal
+  and in the mod's pane. A command to copy is one line. Help text goes to stdout without labels. The Ink prompt
+  screens are not part of the log.
 - With a warning the pane takes focus and stays until dismissed (Esc); without one it takes no focus and closes
   after 30 seconds. When the terminal is too narrow for a pane to open on its own, a one-line hint above the
   prompt stands in.

@@ -82,18 +82,19 @@ export function consumedText(raw) {
 }
 
 /**
- * Text props for a level's label (`OK:`, `WARNING:`, ...), the way the
- * launcher's terminal output colors it: bold, in a theme color for ok,
- * warning and error, yellow for skip, dim for info.
+ * Text props for a level's label (`OK:`, `WARNING:`, ...), matching the
+ * launcher's terminal colors (LABEL_COLORS in src/launch-log.ts): bold, green
+ * for ok, yellow for warning, red for error, blue for info and gray for skip,
+ * through the theme's keys for them.
  * @param {Level} level
- * @returns {{ bold?: boolean, color?: string, dimColor?: boolean }}
+ * @returns {{ bold: boolean, color: string }}
  */
 export function labelStyle(level) {
   if (level === 'ok') return { bold: true, color: 'success' }
   if (level === 'warning') return { bold: true, color: 'warning' }
   if (level === 'error') return { bold: true, color: 'error' }
-  if (level === 'skip') return { bold: true, color: 'warning' }
-  return { dimColor: true }
+  if (level === 'skip') return { bold: true, color: 'inactive' }
+  return { bold: true, color: 'suggestion' }
 }
 
 const LABEL = /^(OK:|WARNING:|ERROR:|INFO:|SKIP:)(.*)$/s

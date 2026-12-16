@@ -1,7 +1,7 @@
-import chalk from 'chalk';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import type { Log } from './launch-log.js';
 
 // safe-agent-cli's own user settings, distinct from the .claude/settings*.json
 // files owned by Claude Code. Optional file; every setting has a default.
@@ -172,7 +172,7 @@ export function parseUserSettings(content: string): ParsedUserSettings {
  * "setting off".
  */
 export function loadUserSettings(
-  log: (msg: string) => void,
+  log: Log,
   env: NodeJS.ProcessEnv = process.env,
   home: string = homedir(),
 ): UserSettings {
@@ -182,9 +182,9 @@ export function loadUserSettings(
   const { settings, errors } = parseUserSettings(readFileSync(path, 'utf8'));
   if (errors.length > 0) {
     for (const e of errors) {
-      log(chalk.bold.red('ERROR:') + ` ${path}: ${e}`);
+      log('error', `${path}: ${e}`);
     }
-    log('Fix the settings file before launching.');
+    log('error', 'Fix the settings file before launching.');
     process.exit(1);
   }
   return settings;

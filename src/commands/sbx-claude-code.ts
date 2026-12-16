@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { SKIP_UPDATE_FLAG } from '../claude-update.js';
 import { SKIP_SETTINGS_SCHEMA_FLAG } from '../claude-settings-validation.js';
+import { log } from '../launch-log.js';
 import { hostPorts } from '../sbx/host-ports.js';
 import { runHostSteps } from '../sbx/host-steps.js';
 import { launchClaude, openShell, prepareSandbox } from '../sbx/lifecycle/lifecycle.js';
@@ -116,7 +117,7 @@ async function main(): Promise<void> {
 if (import.meta.main) {
   main().catch((e: unknown) => {
     const msg = e instanceof Error ? e.message : String(e);
-    process.stderr.write(`ERROR: ${msg}\n`);
+    log('error', msg);
     process.exit(1);
   });
 }

@@ -1,4 +1,3 @@
-import chalk from 'chalk';
 import { homedir } from 'node:os';
 import { expandHome, formatGenerateSummary, generateClaudeLocalMd } from '../claude-fragments.js';
 import { claudeSettingsPaths, verifyClaudeSettingsOrExit } from '../claude-settings-validation.js';
@@ -11,7 +10,7 @@ import { LAUNCH_LOG_PLUGIN_NAME, log } from '../launch-log.js';
 import { loadUserSettings, type UserSettings } from '../user-settings.js';
 import { isGithubConfiguredGlobally } from './github-secret.js';
 import { sbxProjectRoot } from './project-root.js';
-import { skillStoreWarnings } from './skill-store-drift.js';
+import { checkSkillStore } from './skill-store-drift.js';
 import { resolveSymlinkCopyPlan } from './symlink-copies.js';
 import type { SymlinkCandidate } from './symlink-scan.js';
 
@@ -45,12 +44,11 @@ export async function runHostSteps(options: HostStepsOptions): Promise<HostSteps
   // github-secret.ts): there is no --gh flag to wire up, only whether a
   // global "github" service secret is configured.
   const github = isGithubConfiguredGlobally();
-  log(chalk.bold.green('OK:') + ` github: ${github ? 'configured (global sbx secret)' : 'not configured'}`);
+  log('ok', `github: ${github ? 'configured (global sbx secret)' : 'not configured'}`);
   const detectedGitDir = gitDir();
   if (detectedGitDir !== undefined && !github) {
     log(
-      chalk.bold.red('ERROR:') +
-        ` ${gitRepoDetectedMessage(detectedGitDir)}; configure GitHub access with \`sbx secret set github\`.`,
+      'error', `${gitRepoDetectedMessage(detectedGitDir)}; configure GitHub access with \`sbx secret set github\`.`,
     );
     process.exit(1);
   }
@@ -71,22 +69,21 @@ export async function runHostSteps(options: HostStepsOptions): Promise<HostSteps
     }),
   });
   for (const warning of symlinkPlan.warnings) {
-    log(chalk.bold.yellow('WARNING:') + ` ${warning}`);
+    log('warning', warning);
   }
   if (symlinkPlan.errors.length > 0) {
     for (const error of symlinkPlan.errors) {
-      log(chalk.bold.red('ERROR:') + ` ${error}`);
+      log('error', error);
     }
-    log('Fix or remove these symlink(s) before launching.');
+    log('error', 'Fix or remove these symlink(s) before launching.');
     process.exit(1);
   }
   for (const declined of symlinkPlan.declined) {
-    log(chalk.bold.yellow('SKIP:') + ` not exposing ${declined.source} -> ${declined.target} (declined)`);
+    log('skip', `not exposing ${declined.source} -> ${declined.target} (declined)`);
   }
   if (symlinkPlan.copies.length > 0) {
     log(
-      chalk.bold.green('OK:') +
-        ` copying ${symlinkPlan.copies.length} symlink target file(s) into the sandbox ` +
+      'ok', `copying ${symlinkPlan.copies.length} symlink target file(s) into the sandbox ` +
         `(one-way, refreshed every launch): ${symlinkPlan.copies.map((c) => c.target).join(', ')}`,
     );
   }
@@ -101,14 +98,15 @@ export async function runHostSteps(options: HostStepsOptions): Promise<HostSteps
       { isolation: 'sbx', github, githubMasked: false, gcp: false, rtk: false },
       symlinkPlan.copies.map((c) => c.target),
     );
-    log(chalk.bold.green('OK:') + ` generated CLAUDE.local.md from ${formatGenerateSummary(result, dir)}`);
+    log('ok', `generated CLAUDE.local.md from ${formatGenerateSummary(result, dir)}`);
   }
 
   // Skills reach the sandbox through sbx's own skill store; this only checks
   // that the store matches ~/.claude/skills — see skill-store-drift.ts.
-  const storeWarnings = skillStoreWarnings(homedir(), LAUNCH_LOG_PLUGIN_NAME);
-  for (const w of storeWarnings) log(chalk.bold.yellow('WARNING:') + ` ${w}`);
-  if (storeWarnings.length === 0) log(chalk.bold.green('OK:') + ' sbx skill store matches ~/.claude/skills');
+  const store = checkSkillStore(homedir(), LAUNCH_LOG_PLUGIN_NAME);
+  for (const f of store.fixed) log('ok', f);
+  for (const w of store.warnings) log('warning', w);
+  if (store.warnings.length === 0) log('ok', 'sbx skill store matches ~/.claude/skills');
 
   return { github, copies: symlinkPlan.copies, copyArgs: symlinkPlan.copyArgs, userSettings };
 }

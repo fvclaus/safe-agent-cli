@@ -4,67 +4,55 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import chalk from 'chalk';
 import {
-  entriesFromMessage,
   launchLogEntries,
-  levelOfLine,
   log,
+  plainLines,
   resetLaunchLog,
   serializeLaunchLog,
   writeLaunchLogFile,
 } from '../src/launch-log.js';
 
-describe('levelOfLine', () => {
+describe('plainLines', () => {
+  test('labels every line, drops blank ones and strips colors', () => {
+    expect(plainLines('warning', `${chalk.bold('first')}\n\n  second\n`)).toEqual(['WARNING: first', 'WARNING:   second']);
+  });
+
   test.each([
-    ['OK: rtk is initialized', 'ok'],
-    ['WARNING: ~/.claude/CLAUDE.md exists', 'warning'],
-    ['ERROR: nope', 'error'],
-    ['INFO: To deploy to Cloud Run, grant run.admin:', 'info'],
-    ['SKIP: not exposing a -> b (declined)', 'skip'],
-    ['Fetching GCP project list…', 'info'],
-    ['  Scopes: repo', 'info'],
-  ] as const)('%s -> %s', (line, level) => {
-    expect(levelOfLine(line)).toBe(level);
-  });
-
-  test('colored prefixes are recognised', () => {
-    expect(levelOfLine(chalk.bold.yellow('WARNING:') + ' something')).toBe('warning');
-    expect(levelOfLine(chalk.bold.green('OK:') + ' fine')).toBe('ok');
-  });
-});
-
-describe('entriesFromMessage', () => {
-  test('splits lines, drops blank ones and strips colors', () => {
-    const entries = entriesFromMessage(chalk.bold.green('OK:') + ' first\n\nsecond line\n');
-    expect(entries).toEqual([
-      { level: 'ok', text: 'OK: first' },
-      { level: 'info', text: 'second line' },
-    ]);
+    ['ok', 'OK: x'],
+    ['info', 'INFO: x'],
+    ['warning', 'WARNING: x'],
+    ['error', 'ERROR: x'],
+    ['skip', 'SKIP: x'],
+  ] as const)('%s -> %s', (level, line) => {
+    expect(plainLines(level, 'x')).toEqual([line]);
   });
 });
 
 describe('log', () => {
   afterEach(() => resetLaunchLog());
 
-  test('still writes to stderr and keeps a copy', () => {
+  test('writes every line labeled to stderr and keeps a copy', () => {
     const write = spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
-      log(chalk.bold.yellow('WARNING:') + ' careful');
-      log('plain');
-      expect(write).toHaveBeenCalledTimes(2);
+      log('warning', 'careful');
+      log('info', 'one\ntwo');
+      expect(write).toHaveBeenCalledTimes(3);
       expect(write.mock.calls[0]?.[0]).toBe(chalk.bold.yellow('WARNING:') + ' careful\n');
+      expect(write.mock.calls[2]?.[0]).toBe(chalk.bold.blueBright('INFO:') + ' two\n');
     } finally {
       write.mockRestore();
     }
     expect(launchLogEntries()).toEqual([
       { level: 'warning', text: 'WARNING: careful' },
-      { level: 'info', text: 'plain' },
+      { level: 'info', text: 'INFO: one' },
+      { level: 'info', text: 'INFO: two' },
     ]);
   });
 
   test('serializes to the contract the mod reads', () => {
     const write = spyOn(process.stderr, 'write').mockImplementation(() => true);
     try {
-      log('OK: done');
+      log('ok', 'done');
     } finally {
       write.mockRestore();
     }
@@ -79,7 +67,7 @@ describe('log', () => {
     const write = spyOn(process.stderr, 'write').mockImplementation(() => true);
     const dir = mkdtempSync(join(tmpdir(), 'launch-log-test-'));
     try {
-      log('OK: done');
+      log('ok', 'done');
       const path = join(dir, 'nested', 'launch-log.json');
       writeLaunchLogFile(path);
       expect(JSON.parse(readFileSync(path, 'utf8')).entries).toHaveLength(1);

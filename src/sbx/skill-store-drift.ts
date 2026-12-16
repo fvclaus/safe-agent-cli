@@ -95,32 +95,58 @@ export function resolveSkillStoreDir(): string {
   return parseSkillStoreListing(result.stdout);
 }
 
+/** Removes one skill from sbx's skill store; the error text, or null on success. */
+export function removeStoreSkill(name: string): string | null {
+  const result = spawnSync('sbx', ['skills', 'rm', '--force', name], { encoding: 'utf8' });
+  if (result.error) return result.error.message;
+  if ((result.status ?? 1) !== 0) return result.stderr.trim() || `exit code ${result.status}`;
+  return null;
+}
+
+export interface SkillStoreCheck {
+  warnings: string[];
+  /** What was fixed on the way, for `OK:` lines. */
+  fixed: string[];
+}
+
 /**
- * The warnings about the skill store for this launch: drift against
- * ~/.claude/skills, and a copy of the launch-log mod that an earlier version
- * of this tool put into the sandbox's skills directory, which now loads beside
- * the one in the sandbox's own plugin folder. A failure to compare is a
- * warning too: the launch does not need the store.
+ * Checks the skill store for this launch: drift against ~/.claude/skills is a
+ * warning. A copy of the launch-log mod in the store, which loads in every
+ * sandbox beside the one in the sandbox's own plugin folder, is removed; only a
+ * failed removal is a warning. A failure to compare is a warning too: the
+ * launch does not need the store.
  */
-export function skillStoreWarnings(hostHome: string, launchLogPluginName: string): string[] {
+export function checkSkillStore(
+  hostHome: string,
+  launchLogPluginName: string,
+  removeSkill: (name: string) => string | null = removeStoreSkill,
+): SkillStoreCheck {
   let storeDir: string;
   let drift: SkillStoreDrift;
   try {
     storeDir = resolveSkillStoreDir();
     drift = compareSkillStore(join(hostHome, '.claude', 'skills'), storeDir, [join(hostHome, '.agents', 'skills')]);
   } catch (e) {
-    return [`could not compare the sbx skill store with ~/.claude/skills: ${e instanceof Error ? e.message : String(e)}`];
+    return {
+      warnings: [`could not compare the sbx skill store with ~/.claude/skills: ${e instanceof Error ? e.message : String(e)}`],
+      fixed: [],
+    };
   }
   const warnings: string[] = [];
+  const fixed: string[] = [];
   const driftLine = describeSkillStoreDrift(drift, storeDir);
   if (driftLine) warnings.push(driftLine);
   if (listSkillDirs(storeDir).includes(launchLogPluginName)) {
-    warnings.push(
-      `the sbx skill store holds an old copy of the launch-log mod, which loads in every sandbox. ` +
-        `Remove it with 'sbx skills rm ${launchLogPluginName}'.`,
-    );
+    const error = removeSkill(launchLogPluginName);
+    if (error === null) fixed.push(`removed the old copy of the launch-log mod (${launchLogPluginName}) from the sbx skill store`);
+    else {
+      warnings.push(
+        `the sbx skill store holds an old copy of the launch-log mod, which loads in every sandbox, and removing it ` +
+          `failed: ${error}. Remove it with 'sbx skills rm ${launchLogPluginName}'.`,
+      );
+    }
   }
-  return warnings;
+  return { warnings, fixed };
 }
 
 /** One line naming what differs, or null when the store is in sync. */

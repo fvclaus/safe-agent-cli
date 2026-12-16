@@ -4,7 +4,6 @@ import { render, Box, Text, useApp, useInput } from 'ink';
 import { object } from '@optique/core/constructs';
 import { message } from '@optique/core/message';
 import { run } from '@optique/run';
-import chalk from 'chalk';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -154,20 +153,20 @@ function checkOriginHead(): void {
 }
 
 function abortOriginHead(problem: string): never {
-  log(chalk.bold.red('ERROR:') + ` ${problem}`);
-  log('Worktrees created by agents would use the wrong base branch.');
-  log('Fix with: git remote set-head origin --auto');
+  log('error', problem);
+  log('error', 'Worktrees created by agents would use the wrong base branch.');
+  log('error', 'Fix with: git remote set-head origin --auto');
   process.exit(1);
 }
 
 export function abortIfSnap(binary: string, installHint: string): void {
   if (!isSnap(binary)) return;
-  log(chalk.bold.red('ERROR:') + ` ${binary} is installed via snap, which is not supported.`);
-  log('Snap-installed tools do not work at all inside the Claude Code sandbox.');
-  log('Snap launchers require a systemd user session to set up confinement.');
-  log(`When ${binary} is spawned as a subprocess it cannot create the required`);
-  log('transient scope, causing all commands to fail silently.');
-  log(`Install ${binary} directly instead:  ${installHint}`);
+  log('error', `${binary} is installed via snap, which is not supported.`);
+  log('error', 'Snap-installed tools do not work at all inside the Claude Code sandbox.');
+  log('error', 'Snap launchers require a systemd user session to set up confinement.');
+  log('error', `When ${binary} is spawned as a subprocess it cannot create the required`);
+  log('error', 'transient scope, causing all commands to fail silently.');
+  log('error', `Install ${binary} directly instead:  ${installHint}`);
   process.exit(1);
 }
 
@@ -224,24 +223,25 @@ export interface AgentAdapter {
 // --help/-h before `--` prints this launcher's own help; after `--` it is
 // forwarded to the agent like any other argument.
 function printHelpAndExit(adapter: AgentAdapter): never {
-  log(adapter.brief);
-  log('');
+  const print = (line: string) => process.stdout.write(`${line}\n`);
+  print(adapter.brief);
+  print('');
   const flags = adapter.flags ?? [];
   const flagUsage = flags.map(f => ` [${f.name}]`).join('');
-  log(`Usage: ${adapter.programName} [--gh | --github [PAT_NAME]] [--gcp | --google-cloud] [--project <id>] [--service-account <name>]${flagUsage} [-- ...]`);
-  log('');
-  log('  --gh, --github [PAT_NAME]     Enable GitHub CLI integration (required when the');
-  log('                                current directory is a git repository).');
-  log('  --gcp, --google-cloud         Enable GCP integration.');
-  log('  --project <id>                GCP project id, used with --gcp/--google-cloud.');
-  log('  --service-account <name>      GCP service account to impersonate.');
+  print(`Usage: ${adapter.programName} [--gh | --github [PAT_NAME]] [--gcp | --google-cloud] [--project <id>] [--service-account <name>]${flagUsage} [-- ...]`);
+  print('');
+  print('  --gh, --github [PAT_NAME]     Enable GitHub CLI integration (required when the');
+  print('                                current directory is a git repository).');
+  print('  --gcp, --google-cloud         Enable GCP integration.');
+  print('  --project <id>                GCP project id, used with --gcp/--google-cloud.');
+  print('  --service-account <name>      GCP service account to impersonate.');
   for (const f of flags) {
     const [first, ...more] = f.help.split('\n');
-    log(`  ${f.name.padEnd(30)}${first}`);
-    for (const line of more) log(`${' '.repeat(32)}${line}`);
+    print(`  ${f.name.padEnd(30)}${first}`);
+    for (const line of more) print(`${' '.repeat(32)}${line}`);
   }
-  log(`  -- ...                        Everything after '--' is forwarded to ${adapter.forwardedArgsTarget}.`);
-  log('                                Unknown switches before \'--\' are an error.');
+  print(`  -- ...                        Everything after '--' is forwarded to ${adapter.forwardedArgsTarget}.`);
+  print('                                Unknown switches before \'--\' are an error.');
   process.exit(0);
 }
 
@@ -287,7 +287,7 @@ export async function runSafeAgentCli(adapter: AgentAdapter): Promise<void> {
     detectedGitDir !== undefined &&
     missingMandatoryGithub(args.gh !== undefined || args.github !== undefined, true)
   ) {
-    log(chalk.bold.red('ERROR:') + ` ${gitRepoDetectedMessage(detectedGitDir)}; --gh/--github is required.`);
+    log('error', `${gitRepoDetectedMessage(detectedGitDir)}; --gh/--github is required.`);
     process.exit(1);
   }
 
@@ -303,7 +303,7 @@ export async function runSafeAgentCli(adapter: AgentAdapter): Promise<void> {
           <ProjectSelector projects={projects} initialValue={initialValue} onSelect={(project) => { selected = project; }} />,
           () => {
             if (!selected) {
-              log(chalk.bold.red('Aborted.'));
+              log('error', 'aborted.');
               process.exit(1);
             }
             return selected;
@@ -360,7 +360,7 @@ export async function runSafeAgentCli(adapter: AgentAdapter): Promise<void> {
   await checkSensitiveEnv(credentialEnv, log);
   await adapter.prepareLaunch?.(context);
 
-  log(`Launching ${adapter.launchLabel}…\n`);
+  log('info', `launching ${adapter.launchLabel}…`);
 
   if (adapter.showLaunchLog) {
     const dir = mkdtempSync(join(tmpdir(), 'safe-agent-cli-launch-log-'));
