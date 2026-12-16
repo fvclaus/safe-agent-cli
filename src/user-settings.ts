@@ -1,7 +1,9 @@
-import chalk from 'chalk';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import type { Log } from './launch-log.js';
+import type { NotifyImmediate } from './notify/hooks.js';
+import { DEFAULT_NOTIFY_TIMEOUT_SECONDS } from './notify/relay.js';
 
 // safe-agent-cli's own user settings, distinct from the .claude/settings*.json
 // files owned by Claude Code. Optional file; every setting has a default.
@@ -33,12 +35,63 @@ export interface UserSettings {
    * written.
    */
   defaultClaudeModel?: string;
+  /**
+   * Dockerfile sbx-claude-code builds the sandbox image from when the project
+   * has no `sbx/Dockerfile` of its own (`~` expanded). Unset means the
+   * repository's minimal default.
+   */
+  sbxDockerfile?: string;
+  /**
+   * Hosts sbx-claude-code adds to sbx's machine-wide network policy on every
+   * launch (`sbx policy allow network`), next to `localhost`. Exact hosts,
+   * `*.` wildcards and `host:port`, as sbx accepts them.
+   */
+  sbxNetworkAllow?: string[];
+  /**
+   * `~/...` files sbx-claude-code copies into the sandbox on every launch, to
+   * the same `~`-relative path there (e.g. a statusLine script).
+   */
+  sbxCopyFiles?: string[];
+  /** Desktop notifications when a Claude session needs attention (safe-claude-code and sbx-claude-code). */
+  notifications: boolean;
+  /** Seconds a notification stays on screen; 0 keeps it until the session moves on. */
+  notifyTimeoutSeconds: number;
+  /** Moments that notify at once instead of after Claude Code's own delay. */
+  notifyImmediate: NotifyImmediate[];
+  /** The relay also logs the raw payload of every request, message text included. */
+  notifyDebug: boolean;
 }
 
-const DEFAULTS: UserSettings = { checkRtk: false };
+const DEFAULTS: UserSettings = {
+  checkRtk: false,
+  notifications: true,
+  notifyTimeoutSeconds: DEFAULT_NOTIFY_TIMEOUT_SECONDS,
+  notifyImmediate: [],
+  notifyDebug: false,
+};
+
+const NOTIFY_IMMEDIATE_VALUES: readonly NotifyImmediate[] = ['permission', 'finished'];
 
 // Keys tolerated without an error but carrying no meaning for us.
 const IGNORED_KEYS = new Set(['$schema']);
+
+const KNOWN_KEYS = [
+  'checkRtk',
+  'claudeFragmentsDir',
+  'defaultClaudeModel',
+  'notifications',
+  'notifyDebug',
+  'notifyImmediate',
+  'notifyTimeoutSeconds',
+  'sbxCopyFiles',
+  'sbxDockerfile',
+  'sbxNetworkAllow',
+  'sbxSymlinkScanExcludeDirs',
+];
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((v) => typeof v === 'string' && v.trim() !== '');
+}
 
 export function userSettingsPath(
   env: NodeJS.ProcessEnv = process.env,
@@ -74,12 +127,24 @@ export function parseUserSettings(content: string): ParsedUserSettings {
   const settings: UserSettings = { ...DEFAULTS };
 
   for (const [key, value] of Object.entries(obj)) {
-    if (key === 'checkRtk') {
+    if (key === 'checkRtk' || key === 'notifications' || key === 'notifyDebug') {
       if (typeof value !== 'boolean') {
-        errors.push(`"checkRtk" must be a boolean, got ${JSON.stringify(value)}`);
+        errors.push(`"${key}" must be a boolean, got ${JSON.stringify(value)}`);
         continue;
       }
-      settings.checkRtk = value;
+      settings[key] = value;
+    } else if (key === 'notifyTimeoutSeconds') {
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+        errors.push(`"notifyTimeoutSeconds" must be a number of seconds >= 0 (0 = until the session moves on), got ${JSON.stringify(value)}`);
+        continue;
+      }
+      settings.notifyTimeoutSeconds = value;
+    } else if (key === 'notifyImmediate') {
+      if (!Array.isArray(value) || !value.every((v) => NOTIFY_IMMEDIATE_VALUES.includes(v as NotifyImmediate))) {
+        errors.push(`"notifyImmediate" must be an array of "permission" and/or "finished", got ${JSON.stringify(value)}`);
+        continue;
+      }
+      settings.notifyImmediate = [...new Set(value as NotifyImmediate[])];
     } else if (key === 'claudeFragmentsDir') {
       if (typeof value !== 'string' || value.trim() === '') {
         errors.push(`"claudeFragmentsDir" must be a non-empty string, got ${JSON.stringify(value)}`);
@@ -87,7 +152,7 @@ export function parseUserSettings(content: string): ParsedUserSettings {
       }
       settings.claudeFragmentsDir = value;
     } else if (key === 'sbxSymlinkScanExcludeDirs') {
-      if (!Array.isArray(value) || !value.every((v) => typeof v === 'string' && v.trim() !== '')) {
+      if (!isStringArray(value)) {
         errors.push(`"sbxSymlinkScanExcludeDirs" must be an array of non-empty strings, got ${JSON.stringify(value)}`);
         continue;
       }
@@ -98,10 +163,28 @@ export function parseUserSettings(content: string): ParsedUserSettings {
         continue;
       }
       settings.defaultClaudeModel = value;
+    } else if (key === 'sbxDockerfile') {
+      if (typeof value !== 'string' || value.trim() === '') {
+        errors.push(`"${key}" must be a non-empty string, got ${JSON.stringify(value)}`);
+        continue;
+      }
+      settings[key] = value;
+    } else if (key === 'sbxNetworkAllow') {
+      if (!isStringArray(value)) {
+        errors.push(`"sbxNetworkAllow" must be an array of non-empty strings, got ${JSON.stringify(value)}`);
+        continue;
+      }
+      settings.sbxNetworkAllow = value;
+    } else if (key === 'sbxCopyFiles') {
+      if (!isStringArray(value) || !value.every((v) => v.startsWith('~/'))) {
+        errors.push(`"sbxCopyFiles" must be an array of paths starting with "~/", got ${JSON.stringify(value)}`);
+        continue;
+      }
+      settings.sbxCopyFiles = value;
     } else if (!IGNORED_KEYS.has(key)) {
       errors.push(
         'unrecognized key "' + key + '" — check for typos ' +
-        '(known keys: checkRtk, claudeFragmentsDir, defaultClaudeModel, sbxSymlinkScanExcludeDirs)',
+        `(known keys: ${KNOWN_KEYS.join(', ')})`,
       );
     }
   }
@@ -116,7 +199,7 @@ export function parseUserSettings(content: string): ParsedUserSettings {
  * "setting off".
  */
 export function loadUserSettings(
-  log: (msg: string) => void,
+  log: Log,
   env: NodeJS.ProcessEnv = process.env,
   home: string = homedir(),
 ): UserSettings {
@@ -126,9 +209,9 @@ export function loadUserSettings(
   const { settings, errors } = parseUserSettings(readFileSync(path, 'utf8'));
   if (errors.length > 0) {
     for (const e of errors) {
-      log(chalk.bold.red('ERROR:') + ` ${path}: ${e}`);
+      log('error', `${path}: ${e}`);
     }
-    log('Fix the settings file before launching.');
+    log('error', 'Fix the settings file before launching.');
     process.exit(1);
   }
   return settings;

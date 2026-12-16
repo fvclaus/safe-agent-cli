@@ -7,6 +7,7 @@ Wrapper CLIs for launching Claude Code or Codex with scoped GitHub and GCP crede
 - `safe-claude-code` — launch Claude Code with scoped credentials under the bwrap-based sandbox setup
 - `safe-codex` — launch Codex with scoped credentials
 - `sbx-claude-code-generic` — prepare the project on the host, then hand over to a user-supplied sbx sandbox script (`--generic-script`) that launches Claude Code inside the sandbox
+- `sbx-claude-code` — the same host preparation, then create, maintain and launch the sbx sandbox itself (image, mounts, network policy, plugins and settings, cross-session messaging, voice, desktop notifications; Linux only). `sbx-claude-code shell` opens bash in it instead
 
 ## Setup
 
@@ -91,7 +92,14 @@ prevent.
 | `checkRtk` | boolean | `false` | Before launching Claude, verify [rtk](https://github.com/rtk-ai/rtk) is initialized: the `rtk` binary is on PATH and `~/.claude/settings.json` contains the `rtk hook claude` PreToolUse hook (or a hook that runs an `rtk-hook-worktree-safe.sh` wrapper, under any path). Any failure aborts the launch with a hint to run `rtk init -g`. |
 | `claudeFragmentsDir` | string | unset | Its presence is the on/off switch — when set, every `safe-claude-code` launch regenerates `CLAUDE.local.md` in the current repo from the markdown fragments in this directory (see "CLAUDE.local.md generation" below). Unset means the feature is entirely skipped. |
 | `defaultClaudeModel` | string | unset | Model for projects that name none: on every `safe-claude-code` / `sbx-claude-code-generic` launch, a project whose `.claude/settings.local.json` has no `model` gets this value written there (see "Per-project model and effort defaults" below). An alias (`opus`) or a full model id, passed on verbatim. Unset means no model is written. |
-| `sbxSymlinkScanExcludeDirs` | string[] | unset | Extra directory names `sbx-claude-code-generic` skips when scanning the project for symlinks pointing outside it, in addition to `node_modules`, `.git`, `dist`, `build`, `.next`, `target` and `vendor`. |
+| `sbxDockerfile` | string | unset | Dockerfile `sbx-claude-code` builds the sandbox image from when the project has no `sbx/Dockerfile`; `~` is expanded. Unset means the built-in minimal image. Start it with `FROM safe-agent-cli/default:latest` to keep voice, Node.js and the files sbx's Claude Code kit expects (`docker.io/sbx/claude`, which the default image builds on). |
+| `sbxNetworkAllow` | string[] | unset | Hosts `sbx-claude-code` adds to sbx's machine-wide network policy on every launch, next to `localhost` (exact hosts, `*.` wildcards, `host:port`). |
+| `sbxCopyFiles` | string[] | unset | `~/...` files `sbx-claude-code` copies into the sandbox on every launch, to the same `~`-relative path (e.g. the script your `statusLine` runs). |
+| `notifications` | boolean | `true` | Desktop notifications (Linux, needs `gdbus`) when a `safe-claude-code` or `sbx-claude-code` session asks for permission, a question, or is idle; dismissed once the session moves on. |
+| `notifyTimeoutSeconds` | number | `30` | Seconds a notification stays on screen; `0` keeps it until the session moves on. |
+| `notifyImmediate` | string[] | `[]` | `"permission"` and/or `"finished"`: notify at once when a permission prompt opens or Claude stops, instead of after Claude Code's own delay (about 6 s and 60 s). |
+| `notifyDebug` | boolean | `false` | The notification relay logs every hook payload, message text included, to `~/.local/state/safe-agent-cli/notify/notify-relay.log`. |
+| `sbxSymlinkScanExcludeDirs` | string[] | unset | Extra directory names both sbx entrypoints skip when scanning the project for symlinks pointing outside it, in addition to `node_modules`, `.git`, `dist`, `build`, `.next`, `target` and `vendor`. |
 
 Example:
 
@@ -314,7 +322,9 @@ same, so it can point you here when a mount looks wrong.
 - `src/adapters/claude-code.ts` — Claude-specific settings handling, env injection, and launch args.
 - `src/adapters/codex.ts` — Codex-specific config/env mapping and launch args.
 - `src/commands/claude-code.tsx`, `src/commands/codex.tsx` — Thin public entrypoints.
-- `src/commands/sbx-claude-code-generic.ts`, `src/sbx/` — Host-side preparation of an sbx launch (settings validation, project defaults, symlink approvals turned into `--copy` switches, fragments) before handing over to a user-supplied sandbox script.
+- `src/commands/sbx-claude-code.ts`, `src/sbx/lifecycle/`, `src/sbx/messaging/`, `src/sbx/voice.ts`, `src/sbx/default.Dockerfile` — The built-in sbx lifecycle of `sbx-claude-code`.
+- `src/notify/` — Desktop notifications for `safe-claude-code` and `sbx-claude-code`: the hooks, and the relay that shows and dismisses them.
+- `src/commands/sbx-claude-code-generic.ts`, `src/sbx/` — Host-side preparation of an sbx launch (settings validation, `sandbox.enabled: false`, project defaults, symlink approvals turned into `--copy` switches, fragments) before handing over to a user-supplied sandbox script.
 - `src/claude-fragments.ts`, `src/fragments/` — CLAUDE.local.md generation and the built-in fragments.
 - `src/user-settings.ts` — Strict parsing of `~/.config/safe-agent-cli/settings.json`.
 - `src/bin/git-sandboxed` — `GITHUB_TOKEN`-authenticated git wrapper for use inside the sandbox (symlinked at `bin/git-sandboxed` for local testing outside it).

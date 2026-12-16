@@ -1,7 +1,7 @@
-import chalk from 'chalk';
 import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
+import type { Log } from './launch-log.js';
 
 // Claude Code runs the first `bwrap` on PATH that only root can change: the file
 // and every folder up to `/` must be owned by root and writable by nobody else
@@ -214,7 +214,7 @@ export interface VerifyBwrapStubOptions {
  */
 export function verifyBwrapStubOrExit(
   shimPath: string,
-  log: (msg: string) => void,
+  log: Log,
   options: VerifyBwrapStubOptions = {},
 ): string {
   const {
@@ -233,11 +233,10 @@ export function verifyBwrapStubOrExit(
   const ownDropIns = isInteractive ? managedSettingsFiles(managedDir).filter(isOwnBwrapPathDropIn) : [];
   for (const file of ownDropIns) {
     log(
-      chalk.bold.blue('INFO:') +
-        ` removing ${file}: the root-owned bwrap stub replaces its sandbox.bwrapPath, which applies to every` +
+      'info', `removing ${file}: the root-owned bwrap stub replaces its sandbox.bwrapPath, which applies to every` +
         ' Claude Code session on this machine (sudo may ask for your password)',
     );
-    if (remove(file)) log(chalk.bold.green('OK:') + ` removed ${file}`);
+    if (remove(file)) log('ok', `removed ${file}`);
   }
 
   const stubProblems = bwrapStubProblems(stub, content, inspect);
@@ -247,28 +246,27 @@ export function verifyBwrapStubOrExit(
   });
 
   if (stubProblems.length === 0 && managed.length === 0 && unreadable.length === 0) {
-    log(chalk.bold.green('OK:') + ` Claude Code runs the bwrap shim through the root-owned stub ${stub}`);
+    log('ok', `Claude Code runs the bwrap shim through the root-owned stub ${stub}`);
     return stubDir;
   }
 
-  log(chalk.bold.red('ERROR:') + ` Claude Code would not run the bwrap shim ${shim}:`);
-  for (const p of stubProblems) log(`  - ${p}`);
+  log('error', `Claude Code would not run the bwrap shim ${shim}:`);
+  for (const p of stubProblems) log('error', `  - ${p}`);
   for (const m of managed) {
-    log(`  - ${m.file} sets sandbox.bwrapPath to ${m.bwrapPath}, which Claude Code runs in place of any bwrap on PATH`);
+    log('error', `  - ${m.file} sets sandbox.bwrapPath to ${m.bwrapPath}, which Claude Code runs in place of any bwrap on PATH`);
   }
-  for (const u of unreadable) log(`  - managed settings unreadable, may set sandbox.bwrapPath: ${u}`);
+  for (const u of unreadable) log('error', `  - managed settings unreadable, may set sandbox.bwrapPath: ${u}`);
   if (stubProblems.length > 0) {
-    log('Fix: install the stub as root (it execs the shim; only safe-agent-cli\'s sessions have its folder on PATH):');
-    log(`sudo install -d -o root -g root -m 0755 ${shellQuote(root)} ${shellQuote(stubDir)}`);
-    log(`sudo tee ${shellQuote(stub)} >/dev/null <<'EOF'`);
-    for (const line of content.trimEnd().split('\n')) log(line);
-    log('EOF');
-    log(`sudo chmod 0755 ${shellQuote(stub)}`);
+    log('error', 'Fix: install the stub as root (it execs the shim; only safe-agent-cli\'s sessions have its folder on PATH):');
+    log('error', `sudo install -d -o root -g root -m 0755 ${shellQuote(root)} ${shellQuote(stubDir)}`);
+    const contentArgs = content.trimEnd().split('\n').map(shellQuote).join(' ');
+    log('error', `printf '%s\\n' ${contentArgs} | sudo tee ${shellQuote(stub)} >/dev/null`);
+    log('error', `sudo chmod 0755 ${shellQuote(stub)}`);
   }
-  for (const m of managed.filter((m) => isOwnBwrapPathDropIn(m.file))) log(`sudo rm ${shellQuote(m.file)}`);
+  for (const m of managed.filter((m) => isOwnBwrapPathDropIn(m.file))) log('error', `sudo rm ${shellQuote(m.file)}`);
   if (managed.some((m) => !isOwnBwrapPathDropIn(m.file))) {
-    log('Remove sandbox.bwrapPath from the other managed settings listed above.');
+    log('error', 'Remove sandbox.bwrapPath from the other managed settings listed above.');
   }
-  if (unreadable.length > 0) log('Fix the unreadable managed settings listed above.');
+  if (unreadable.length > 0) log('error', 'Fix the unreadable managed settings listed above.');
   return exit(1);
 }

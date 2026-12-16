@@ -35,7 +35,8 @@ MUST use **bun** for all package management and script execution. NEVER use npm,
   The genuine `bwrap` is the first ELF binary named `bwrap` on PATH; a shim (any checkout's) is a script and is
   never taken for it, and the shim refuses to exec a `REAL_BWRAP` that is a script.
 - [src/claude-sandbox-setting.ts](src/claude-sandbox-setting.ts)
-  Forces `sandbox.enabled: true` in the project's `.claude/settings.local.json` for the bwrap adapter.
+  Forces `sandbox.enabled` in the project's `.claude/settings.local.json`: `true` for the bwrap adapter, `false`
+  for both sbx entrypoints (the microVM already isolates Claude Code; its own sandbox would nest inside it).
 - [src/default-model.ts](src/default-model.ts), [src/default-effort-level.ts](src/default-effort-level.ts)
   Seed a default `model` and `effortLevel` into the project's `.claude/settings.local.json` — see
   "Project defaults" below.
@@ -49,8 +50,13 @@ MUST use **bun** for all package management and script execution. NEVER use npm,
   Thin public entrypoints.
 - [src/commands/sbx-claude-code-generic.ts](src/commands/sbx-claude-code-generic.ts)
   Prepares an sbx launch on the host and hands over to a user-supplied sandbox script — see the sbx section below.
+- [src/notify/](src/notify/)
+  Desktop notifications for both Claude launch paths — see "Desktop notifications" below.
+- [src/commands/sbx-claude-code.ts](src/commands/sbx-claude-code.ts)
+  The same host preparation, then its own sbx lifecycle ([src/sbx/lifecycle/](src/sbx/lifecycle/)) — see
+  "sbx launches with the built-in lifecycle" below.
 - [bin/safe-claude-code](bin/safe-claude-code), [bin/safe-codex](bin/safe-codex),
-  [bin/sbx-claude-code-generic](bin/sbx-claude-code-generic)
+  [bin/sbx-claude-code-generic](bin/sbx-claude-code-generic), [bin/sbx-claude-code](bin/sbx-claude-code)
   Shell wrappers intended for PATH-based local installation.
 - [src/bin/git-sandboxed](src/bin/git-sandboxed) (symlinked at [bin/git-sandboxed](bin/git-sandboxed))
   GITHUB_TOKEN-authenticated `git` wrapper for use inside the sandbox — lives in `src/bin` alongside the `bwrap`
@@ -66,7 +72,8 @@ or piece of config that's specific to one person's setup (e.g. a particular
 person's notification hook wiring, a fixed host path under their home directory).
 User-specific behavior belongs in files the user supplies themselves (e.g.
 `~/.claude/settings.json`, or the sandbox script passed to
-`sbx-claude-code-generic`); safe-agent-cli only reads and merges what's there —
+`sbx-claude-code-generic`, or the `sbx*` keys of `~/.config/safe-agent-cli/settings.json` that
+`sbx-claude-code` reads); safe-agent-cli only reads and merges what's there —
 it never ships or assumes the content. See the Sandbox Harness section below for the existing
 precedent (`.claude/settings*.json`, no hardcoded paths beyond mandatory Git
 safety denies).
@@ -81,10 +88,12 @@ it creates and names the sandbox, copies those files to the identical path insid
 There is no default launch command, and every switch after it (including `--clone`) is the script's business.
 See `src/commands/sbx-claude-code-generic.ts` and `src/sbx/`.
 
-The steps before the hand-over need no sandbox, sandbox name or image, in this order: the check for
-`CLAUDE.local.md` files generated for other folders, settings validation, the GitHub check, `effortLevel`
-and `model` seeding (see "Project defaults"), the symlink scan, `CLAUDE.local.md` generation (isolation
-`sbx`; `rtk` and `gcp` are false, since sbx sandboxes have neither), and the skill store check.
+The steps before the hand-over (`src/sbx/host-steps.ts`, shared with `sbx-claude-code`) need no sandbox,
+sandbox name or image, in this order: the check for
+`CLAUDE.local.md` files generated for other folders, settings validation, the GitHub check,
+`sandbox.enabled: false` (see `src/claude-sandbox-setting.ts`), `effortLevel` and `model` seeding (see
+"Project defaults"), the symlink scan, `CLAUDE.local.md` generation (isolation `sbx`; `rtk` and `gcp` are
+false, since sbx sandboxes have neither), and the skill store check.
 
 GitHub: sbx proxies the credentials itself. A launch in a git repository stops with an `ERROR:` unless a
 global "github" sbx secret exists (`sbx secret ls --service github --global`; set with `sbx secret set
@@ -119,6 +128,66 @@ skills with `sbx skills import --force` as the fix; store-only skills are not re
 ```bash
 sbx-claude-code-generic --generic-script ~/workspace/infrastructure/sbx/claude-generic.sh -- run
 ```
+
+## sbx launches with the built-in lifecycle (`sbx-claude-code`)
+
+`sbx-claude-code` runs the same host steps as `sbx-claude-code-generic`, then creates, maintains and launches
+the sandbox itself, in stages (`src/sbx/lifecycle/lifecycle.ts`): probe (sbx reads at once, image build),
+provision (network policy, create or recreate-if-stale), wake (one exec, caches the sandbox's `$HOME`), setup
+(steps at once), commit (the one write of the sandbox's `~/.claude/settings.json`), launch (`sbx run -w <launch
+folder>`). Its lines carry `[stage/step]` after the level prefix (`src/sbx/lifecycle/stage-log.ts`). Linux only.
+`sbx-claude-code shell` prepares the sandbox the same way and opens bash instead of Claude.
+
+- Sandbox `claude-<project folder>-<6 hex of the root path>` (`src/sbx/lifecycle/project.ts`), created with
+  `--skills readwrite` and the mounts of `src/sbx/lifecycle/mounts.ts`: the project, the read-only
+  `~/.claude/{agents,commands,rules,hooks,output-styles,workflows}` (linked into the sandbox's `~/.claude`), and
+  the parent folder of every symlink target directly inside those.
+- Image, first match: `<project>/sbx/Dockerfile`, `sbxDockerfile`, the built-in
+  [src/sbx/default.Dockerfile](src/sbx/default.Dockerfile) (the image of sbx's Claude Code
+  kit, `docker.io/sbx/claude`, plus the official Node.js LTS, which runs status lines, hooks and the messaging
+  spoke, and voice; always built, tagged `safe-agent-cli/default:latest` for others
+  to start `FROM`). Builds are hash-gated (`src/sbx/lifecycle/template.ts`): the hash covers the Dockerfile and
+  the ids of its external `FROM` images, which are pulled at most once per local calendar day, so an updated
+  upstream image rebuilds the image and makes the sandbox stale.
+- sbx creates every `claude` sandbox through its Claude Code kit, whatever the image, and the kit's setup
+  writes hooks into the sandbox's settings.json that run `/usr/local/bin/sbx-claude-hook` from the kit's image.
+  An image that does not start from that image (directly or through `safe-agent-cli/default`) lacks the
+  script, and those hooks fail on every event.
+- A sandbox whose image hash or mounts differ from its record, or that has none, is offered for
+  recreation in a keyboard prompt (`src/sbx/lifecycle/recreate-prompt.tsx`; without a terminal it is kept with
+  a `WARNING:`).
+- Every launch adds `localhost` plus `sbxNetworkAllow` to sbx's machine-wide network policy, copies approved
+  symlink targets (identical absolute path) and `sbxCopyFiles` (`~`-relative) in, copies the host's
+  `enabledPlugins`, `extraKnownMarketplaces`, `model`, `effortLevel`, `statusLine` and `crossSessionInbound`
+  into the sandbox's settings.json, installs the enabled plugins, copies `keybindings.json`, and runs
+  `claude update` inside at most once per local calendar day (`--skip-update` skips it).
+- Host listeners bind 127.0.0.1 on a block of three ports derived from the uid (`src/host-ports.ts`), so
+  two accounts never collide: the cross-session messaging hub (`src/sbx/messaging/`, run by Bun as the hidden
+  `__hub` subcommand, one per account, spokes run by the sandbox's `node`), PipeWire's PulseAudio TCP module
+  for voice (loaded by the hub while it runs, no authentication; `src/sbx/voice.ts`), and the notification
+  relay (see "Desktop notifications"). Messaging has no off switch. claude-generic may run beside it on the
+  same account (its ports, socket folders and state differ): each hub skips only its own stand-ins in Claude's
+  session registry, so it mirrors the other's into its sandboxes like host sessions, and a launch that finds
+  claude-generic's hub (127.0.0.1:8766) only says so in an `INFO:` line.
+- Records live one file per sandbox and per image under `$XDG_STATE_HOME/safe-agent-cli/sbx/` (default
+  `~/.local/state`), next to the hub's and relay's logs (`src/sbx/lifecycle/records.ts`).
+
+## Desktop notifications
+
+`safe-claude-code` and `sbx-claude-code` show a desktop notification when a session needs attention
+(`src/notify/`, Linux only). Claude Code's `http` hooks post every relevant hook event to a relay on the host:
+from a session on the host at `127.0.0.1`, through the flag settings (`--settings`), whose hooks Claude Code
+merges with those of every settings file; from a sandbox at `host.docker.internal`, written into its
+settings.json. The relay (`src/notify/relay-main.ts`, one per account on the uid-derived port, detached,
+replaced on every launch so it runs the current code and settings) shows a notification on Claude Code's own
+`Notification` event (permission, idle and question prompts) and dismisses it on `UserPromptSubmit`,
+`PreToolUse`, `PostToolUse` and `SessionEnd`, or after `notifyTimeoutSeconds` (default 30, 0 = until the
+session moves on). `notifyImmediate` adds `PermissionRequest` and/or `Stop` to notify without Claude Code's
+delay. It talks to `org.freedesktop.Notifications` through `gdbus`, which hands out ids to replace and close
+a notification; what is on screen is kept in `notify-active.json`, so a successor relay can close what its
+predecessor opened. Settings: `notifications` (default true), `notifyTimeoutSeconds`, `notifyImmediate`,
+`notifyDebug` (the relay logs every payload). Anything that stops notifications (another OS, no `gdbus`, a
+foreign program on the port) is a `WARNING:`, never a stop. State and log: `$XDG_STATE_HOME/safe-agent-cli/notify/`.
 
 ## Project defaults
 
@@ -155,15 +224,19 @@ starts. The launcher therefore keeps printing its status lines to stderr as befo
 readable in the terminal) and additionally hands them to a Claude Code mod, `src/launch-log-plugin/`:
 
 - Only in fullscreen: in the default renderer the mod does nothing (scrollback already holds the output).
-- Lines are classified by their `OK:` / `WARNING:` / `ERROR:` / `INFO:` / `SKIP:` / `>>` prefix. The Ink prompt
-  screens are not part of it.
+- `log(level, msg)` starts every line of `msg` with its level's label, so no line goes without one: `OK:`
+  (green), `WARNING:` (yellow), `ERROR:` (red), `INFO:` (blue) or `SKIP:` (gray), the same colors in the terminal
+  and in the mod's pane. A command to copy is one line. Help text goes to stdout without labels. The Ink prompt
+  screens are not part of the log.
 - With a warning the pane takes focus and stays until dismissed (Esc); without one it takes no focus and closes
   after 30 seconds. When the terminal is too narrow for a pane to open on its own, a one-line hint above the
   prompt stands in.
 - The mod marks the log file `consumed` after showing it, so a log is never shown twice. If the mod cannot run
   (old Claude Code, untrusted folder, managed settings), nothing extra happens.
 - bwrap only: the launcher writes the log into a temp dir and sets `CLAUDE_CODE_PLUGIN_DIRS` and
-  `SAFE_AGENT_CLI_LAUNCH_LOG` in claude's environment. `sbx-claude-code-generic` installs no mod: its status
+  `SAFE_AGENT_CLI_LAUNCH_LOG` in claude's environment. `sbx-claude-code` copies the mod into the sandbox's
+  `~/.claude/safe-agent-cli/launch-log-plugin/`, pushes the log right before `sbx run` and passes both via
+  `sbx run -e`. `sbx-claude-code-generic` installs no mod: its status
   lines stay in the terminal.
 
 Since only warnings are worth interrupting for, anything that should stop a launch is an `ERROR:` that exits.
@@ -174,7 +247,7 @@ scan, and notices that are followed by an interactive prompt anyway.
 
 Claude Code loads `CLAUDE.local.md` from every folder above the working directory, and from subfolders once the
 agent works in them. A file this tool generated for another launch folder would mix that launch's instructions
-into the session, so every entrypoint (`safe-claude-code`, `safe-codex`, `sbx-claude-code-generic`) runs
+into the session, so every entrypoint (`safe-claude-code`, `safe-codex`, both sbx entrypoints) runs
 [src/generated-claude-md-check.ts](src/generated-claude-md-check.ts) as its first step, before anything is
 written. It looks at every parent folder up to `/` and runs `find . -name CLAUDE.local.md` below (no skip list,
 symlinks not followed). A file counts when it contains `GENERATED_CLAUDE_LOCAL_MD_MARKER`; hand-written files and
@@ -193,8 +266,9 @@ There is no skip option. Errors `find` reports (e.g. unreadable folders) are a `
 unspawnable update is a `WARNING:`, not a stop. It runs at most once per local calendar day: a
 successful update (exit 0, nothing else) records `lastClaudeUpdate` in the local state file, and a
 later launch on the same day logs a `SKIP:` line instead. `--skip-update` skips it entirely, e.g. when
-a wrapper already updates Claude. `sbx-claude-code-generic` does not run it: Claude runs inside the
-container, where the host's `claude` is not the one being launched.
+a wrapper already updates Claude. Neither sbx entrypoint runs it on the host: Claude runs inside the
+container, where the host's `claude` is not the one being launched. `sbx-claude-code` runs `claude update`
+inside the sandbox instead, by the same once-a-day rule, recorded per sandbox (`--skip-update` skips it).
 
 ## Local state
 

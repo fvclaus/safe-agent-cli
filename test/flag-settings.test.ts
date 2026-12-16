@@ -15,4 +15,10 @@ describe('buildFlagSettingsArgs', () => {
       sandbox: { filesystem: { allowWrite: ['/tmp/gh'] } },
     });
   });
+
+  test("carries the notification relay's hooks, which Claude Code merges with every settings file's", () => {
+    const hooks = { Notification: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:23014/', timeout: 2 }] }] };
+    const args = buildFlagSettingsArgs({}, [], hooks);
+    expect(JSON.parse(args[1]!)).toEqual({ hooks });
+  });
 });

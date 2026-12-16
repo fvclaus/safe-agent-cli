@@ -1,8 +1,8 @@
-import chalk from 'chalk';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import React, { useState } from 'react';
 import { Box, Text, render, useApp, useInput } from 'ink';
+import type { Log } from './launch-log.js';
 
 function allowlistPath(): string {
   return join(process.cwd(), '.claude', 'allowed-env-vars.json');
@@ -182,15 +182,15 @@ const SensitiveEnvPrompt: React.FC<SensitiveEnvPromptProps> = ({ vars, onDone })
 
 export async function checkSensitiveEnv(
   credentialEnv: Record<string, string>,
-  log: (msg: string) => void,
+  log: Log,
 ): Promise<void> {
   const sensitive = findSensitiveVars(credentialEnv);
   if (sensitive.length === 0) return;
 
   if (!process.stdin.isTTY) {
-    log(chalk.bold.yellow('WARNING:') + ' Sensitive environment variables will be passed to the agent:');
-    for (const v of sensitive) log(`  • ${v}`);
-    log('Running in non-interactive mode — proceeding. To suppress this warning, add variables to ' + allowlistPath());
+    log('warning', 'Sensitive environment variables will be passed to the agent:');
+    for (const v of sensitive) log('warning', `  • ${v}`);
+    log('warning', 'Running in non-interactive mode — proceeding. To suppress this warning, add variables to ' + allowlistPath());
     return;
   }
 
@@ -206,15 +206,14 @@ export async function checkSensitiveEnv(
   await waitUntilExit();
 
   if (state.whitelisted === null) {
-    log(chalk.bold.red('Aborted.'));
+    log('error', 'aborted.');
     process.exit(1);
   }
 
   if (state.whitelisted.length > 0) {
     saveToAllowlist(state.whitelisted);
     log(
-      chalk.bold.green('OK:') +
-      ` Whitelisted ${state.whitelisted.length} variable(s) in ${allowlistPath()}`,
+      'ok', `Whitelisted ${state.whitelisted.length} variable(s) in ${allowlistPath()}`,
     );
   }
 }

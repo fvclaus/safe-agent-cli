@@ -4,7 +4,6 @@ export type LaunchLogLevel =
   | 'warning'
   | 'error'
   | 'skip'
-  | 'progress'
 
 export type LaunchLogLine = { level: LaunchLogLevel; text: string }
 

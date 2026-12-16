@@ -153,8 +153,8 @@ describe('labelStyle', () => {
     expect(labelStyle('ok')).toEqual({ bold: true, color: 'success' });
     expect(labelStyle('warning')).toEqual({ bold: true, color: 'warning' });
     expect(labelStyle('error')).toEqual({ bold: true, color: 'error' });
-    expect(labelStyle('progress')).toEqual({ bold: true, color: 'cyan' });
-    expect(labelStyle('info')).toEqual({ dimColor: true });
+    expect(labelStyle('skip')).toEqual({ bold: true, color: 'inactive' });
+    expect(labelStyle('info')).toEqual({ bold: true, color: 'suggestion' });
   });
 });
 
@@ -180,12 +180,12 @@ describe('placementFor', () => {
 describe('splitLabel', () => {
   test('splits the leading label from the plain rest', () => {
     expect(splitLabel('OK: settings valid')).toEqual({ label: 'OK:', rest: ' settings valid' });
-    expect(splitLabel('>> sbx build')).toEqual({ label: '>>', rest: ' sbx build' });
+    expect(splitLabel('SKIP: sbx build')).toEqual({ label: 'SKIP:', rest: ' sbx build' });
   });
 
   test('leaves unlabeled text whole', () => {
     expect(splitLabel('plain')).toEqual({ label: '', rest: 'plain' });
-    expect(splitLabel('  >> indented')).toEqual({ label: '', rest: '  >> indented' });
+    expect(splitLabel('  OK: indented')).toEqual({ label: '', rest: '  OK: indented' });
   });
 
   test('buildView keeps the full text', () => {

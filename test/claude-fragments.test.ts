@@ -218,14 +218,14 @@ describe('generateClaudeLocalMd', () => {
       writeFileSync(join(fragmentsDir, 'z-not-md.txt'), 'ignored\n');
 
       const result = generateClaudeLocalMd(fragmentsDir, repoRoot, PROXY);
-      // +7 built-in fragments shipped in src/fragments: the unconditional
+      // +8 built-in fragments shipped in src/fragments: the unconditional
       // worktree one and the proxy-only bwrap-shim one match; the three
-      // github: true, one gcp: true and one rtk: true ones don't here since
+      // github: true, one gcp: true and two rtk: true ones don't here since
       // all three are off.
-      expect(result.totalCount).toBe(9);
+      expect(result.totalCount).toBe(10);
       expect(result.matchedCount).toBe(3);
       expect(formatGenerateSummary(result, fragmentsDir))
-        .toBe(`1/2 user fragment(s) in ${fragmentsDir} + 2/7 built-in`);
+        .toBe(`1/2 user fragment(s) in ${fragmentsDir} + 2/8 built-in`);
 
       const outPath = join(repoRoot, 'CLAUDE.local.md');
       expect(result.outputPath).toBe(outPath);
@@ -272,23 +272,26 @@ describe('generateClaudeLocalMd', () => {
     });
   });
 
-  test('the built-in rtk fragment only appears for proxy launches with the rtk hook installed', () => {
+  test('the built-in rtk fragments: excludedCommands for proxy launches, output format wherever the rtk hook is installed', () => {
     withTempDirs((fragmentsDir, repoRoot) => {
       writeFileSync(join(fragmentsDir, 'a-user.md'), 'user rule\n');
+      const read = () => readFileSync(join(repoRoot, 'CLAUDE.local.md'), 'utf8');
 
       const withoutRtk = generateClaudeLocalMd(fragmentsDir, repoRoot, PROXY);
-      expect(readFileSync(join(repoRoot, 'CLAUDE.local.md'), 'utf8')).not.toContain('rtk hook claude');
+      expect(read()).not.toContain('rtk hook claude');
+      expect(read()).not.toContain('fragment: built-in/rtk-output.md');
       expect(withoutRtk.matchedCount).toBe(3);
 
       const sbxWithRtk = generateClaudeLocalMd(fragmentsDir, repoRoot, { ...PROXY, isolation: 'sbx', rtk: true });
-      expect(readFileSync(join(repoRoot, 'CLAUDE.local.md'), 'utf8')).not.toContain('rtk hook claude');
-      expect(sbxWithRtk.matchedCount).toBe(2);
+      expect(read()).not.toContain('rtk hook claude');
+      expect(read()).toContain('fragment: built-in/rtk-output.md');
+      expect(sbxWithRtk.matchedCount).toBe(3);
 
       const withRtk = generateClaudeLocalMd(fragmentsDir, repoRoot, { ...PROXY, rtk: true });
-      const content = readFileSync(join(repoRoot, 'CLAUDE.local.md'), 'utf8');
-      expect(content).toContain('rtk hook claude');
-      expect(content).toContain('fragment: built-in/rtk-excluded-commands.md');
-      expect(withRtk.matchedCount).toBe(4);
+      expect(read()).toContain('rtk hook claude');
+      expect(read()).toContain('fragment: built-in/rtk-excluded-commands.md');
+      expect(read()).toContain('fragment: built-in/rtk-output.md');
+      expect(withRtk.matchedCount).toBe(5);
     });
   });
 

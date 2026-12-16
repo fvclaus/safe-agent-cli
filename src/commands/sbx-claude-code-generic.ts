@@ -1,19 +1,8 @@
 #!/usr/bin/env bun
-import chalk from 'chalk';
-import { homedir } from 'node:os';
-import { expandHome, formatGenerateSummary, generateClaudeLocalMd } from '../claude-fragments.js';
-import { LAUNCH_LOG_PLUGIN_NAME, log } from '../launch-log.js';
-import { gitDir, gitRepoDetectedMessage } from '../git-remote.js';
-import { claudeSettingsPaths, SKIP_SETTINGS_SCHEMA_FLAG, verifyClaudeSettingsOrExit } from '../claude-settings-validation.js';
-import { ensureDefaultModel } from '../default-model.js';
-import { ensureDefaultEffortLevel } from '../default-effort-level.js';
-import { isGithubConfiguredGlobally } from '../sbx/github-secret.js';
+import { log } from '../launch-log.js';
+import { SKIP_SETTINGS_SCHEMA_FLAG } from '../claude-settings-validation.js';
 import { genericScriptArgs, requireGenericScript, runGenericScript } from '../sbx/generic-script.js';
-import { sbxProjectRoot } from '../sbx/project-root.js';
-import { skillStoreWarnings } from '../sbx/skill-store-drift.js';
-import { resolveSymlinkCopyPlan } from '../sbx/symlink-copies.js';
-import { loadUserSettings } from '../user-settings.js';
-import { resolveForeignGeneratedClaudeMds } from '../generated-claude-md-check.js';
+import { runHostSteps } from '../sbx/host-steps.js';
 
 interface Args {
   genericScript?: string;
@@ -111,96 +100,28 @@ Example:
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
-  await resolveForeignGeneratedClaudeMds(process.cwd(), log);
-  const genericScript = requireGenericScript(args.genericScript);
-  if (args.launchCommand.length === 0) {
-    throw new Error(
-      'a launch command is required after `--`.\n' +
-      'sbx-claude-code-generic makes no assumption about what the generic script calls its launch ' +
-      'command, so pass it explicitly — e.g. `-- run` for claude-generic.sh.',
-    );
-  }
-
-  await verifyClaudeSettingsOrExit(claudeSettingsPaths(), args.skipSettingsSchema, log);
-
-  // sbx proxies GitHub credentials into the container itself (see
-  // sbx/github-secret.ts) — there's no --gh flag to wire up, only whether a
-  // global "github" service secret is configured.
-  const github = isGithubConfiguredGlobally();
-  log(chalk.bold.green('OK:') + ` github: ${github ? 'configured (global sbx secret)' : 'not configured'}`);
-  const detectedGitDir = gitDir();
-  if (detectedGitDir !== undefined && !github) {
-    log(
-      chalk.bold.red('ERROR:') +
-        ` ${gitRepoDetectedMessage(detectedGitDir)}; configure GitHub access with \`sbx secret set github\`.`,
-    );
-    process.exit(1);
-  }
-
-  await ensureDefaultEffortLevel(log);
-  const userSettings = loadUserSettings(log);
-  ensureDefaultModel(userSettings.defaultClaudeModel, log);
-
-  // Project symlinks whose target lives outside the project dir (e.g. `.env`
-  // -> a real secrets file under $HOME) dangle inside sbx, since only the
-  // project dir is mounted in. The generic script copies approved targets in
-  // via --copy — see symlink-copies.ts.
-  const symlinkPlan = await resolveSymlinkCopyPlan({
-    projectRoot: sbxProjectRoot(),
-    ...(userSettings.sbxSymlinkScanExcludeDirs !== undefined && {
-      excludeDirs: userSettings.sbxSymlinkScanExcludeDirs,
-    }),
+  let genericScript = '';
+  const { copyArgs } = await runHostSteps({
+    skipSettingsSchema: args.skipSettingsSchema,
+    afterGeneratedClaudeMdCheck: () => {
+      genericScript = requireGenericScript(args.genericScript);
+      if (args.launchCommand.length === 0) {
+        throw new Error(
+          'a launch command is required after `--`.\n' +
+          'sbx-claude-code-generic makes no assumption about what the generic script calls its launch ' +
+          'command, so pass it explicitly — e.g. `-- run` for claude-generic.sh.',
+        );
+      }
+    },
   });
-  for (const warning of symlinkPlan.warnings) {
-    log(chalk.bold.yellow('WARNING:') + ` ${warning}`);
-  }
-  if (symlinkPlan.errors.length > 0) {
-    for (const error of symlinkPlan.errors) {
-      log(chalk.bold.red('ERROR:') + ` ${error}`);
-    }
-    log('Fix or remove these symlink(s) before launching.');
-    process.exit(1);
-  }
-  for (const declined of symlinkPlan.declined) {
-    log(chalk.bold.yellow('SKIP:') + ` not exposing ${declined.source} -> ${declined.target} (declined)`);
-  }
-  if (symlinkPlan.copies.length > 0) {
-    log(
-      chalk.bold.green('OK:') +
-        ` copying ${symlinkPlan.copies.length} symlink target file(s) into the sandbox ` +
-        `(one-way, refreshed every launch): ${symlinkPlan.copies.map((c) => c.target).join(', ')}`,
-    );
-  }
 
-  if (userSettings.claudeFragmentsDir) {
-    const dir = expandHome(userSettings.claudeFragmentsDir, homedir());
-    // gcp is not wired up for sbx, and rtk is not installed in sbx sandboxes,
-    // so fragments scoped to either never match here.
-    const result = generateClaudeLocalMd(
-      dir,
-      process.cwd(),
-      { isolation: 'sbx', github, githubMasked: false, gcp: false, rtk: false },
-      symlinkPlan.copies.map((c) => c.target),
-    );
-    log(
-      chalk.bold.green('OK:') +
-        ` generated CLAUDE.local.md from ${formatGenerateSummary(result, dir)}`,
-    );
-  }
-
-  // Skills reach the sandbox through sbx's own skill store; this only checks
-  // that the store matches ~/.claude/skills — see skill-store-drift.ts.
-  const storeWarnings = skillStoreWarnings(homedir(), LAUNCH_LOG_PLUGIN_NAME);
-  for (const w of storeWarnings) log(chalk.bold.yellow('WARNING:') + ` ${w}`);
-  if (storeWarnings.length === 0) log(chalk.bold.green('OK:') + ' sbx skill store matches ~/.claude/skills');
-
-  const scriptArgs = genericScriptArgs(args.launchCommand, symlinkPlan.copyArgs);
-  log(chalk.bold.cyan('>>') + ` ${genericScript} ${scriptArgs.join(' ')}`);
+  const scriptArgs = genericScriptArgs(args.launchCommand, copyArgs);
+  log('info', `running ${genericScript} ${scriptArgs.join(' ')}`);
   runGenericScript(genericScript, scriptArgs);
 }
 
 main().catch((e: unknown) => {
   const msg = e instanceof Error ? e.message : String(e);
-  process.stderr.write(`ERROR: ${msg}\n`);
+  log('error', msg);
   process.exit(1);
 });

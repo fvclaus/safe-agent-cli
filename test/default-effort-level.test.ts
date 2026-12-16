@@ -15,6 +15,7 @@ import {
   type EffortLevelUpdateChoice,
   type EffortLevelUpdatePromptProps,
 } from '../src/default-effort-level-prompt.js';
+import { plainLines } from '../src/launch-log.js';
 
 class Exit extends Error {
   constructor(readonly code: number) { super(`exit ${code}`); }
@@ -63,7 +64,7 @@ async function run(
   const { choice, ...rest } = overrides;
   let exitCode: number | undefined;
   try {
-    await ensureDefaultEffortLevel(msg => lines.push(stripVTControlCharacters(msg)), {
+    await ensureDefaultEffortLevel((level, msg) => lines.push(plainLines(level, msg).join('\n')), {
       home,
       cwd: project,
       statePath,

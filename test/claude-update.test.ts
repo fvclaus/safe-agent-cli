@@ -9,6 +9,7 @@ import {
   updateClaudeCode,
   updatedToday,
 } from '../src/claude-update.js';
+import { plainLines } from '../src/launch-log.js';
 
 function withTmpDir(run: (dir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), 'claude-update-test-'));
@@ -28,7 +29,7 @@ function collect(
 ): { lines: string[]; ran: boolean } {
   const lines: string[] = [];
   let ran = false;
-  updateClaudeCode((msg) => lines.push(msg), {
+  updateClaudeCode((level, msg) => lines.push(plainLines(level, msg).join('\n')), {
     statePath,
     now: () => extra.now ?? NOW,
     run: () => {
@@ -49,7 +50,7 @@ const ok = (): ClaudeUpdateResult => ({ status: 0, output: 'Claude Code is up to
 describe('updateClaudeCode', () => {
   test('logs the command output and nothing else on success', () => withTmpDir((dir) => {
     const { lines } = collect(join(dir, 'state.json'), ok);
-    expect(lines).toEqual(['>> Running claude update', 'Claude Code is up to date']);
+    expect(lines).toEqual(['INFO: running claude update', 'INFO: Claude Code is up to date']);
   }));
 
   test('records a successful update in the state file', () => withTmpDir((dir) => {
@@ -89,7 +90,7 @@ describe('updateClaudeCode', () => {
   test('warns and records nothing when the update exits non-zero', () => withTmpDir((dir) => {
     const path = join(dir, 'state.json');
     const { lines } = collect(path, () => ({ status: 1, output: 'network down' }));
-    expect(lines[1]).toBe('network down');
+    expect(lines[1]).toBe('INFO: network down');
     expect(lines[2]).toContain('WARNING:');
     expect(lines[2]).toContain('status 1');
     expect(existsSync(path)).toBe(false);

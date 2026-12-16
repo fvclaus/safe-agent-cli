@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { getOriginUrl, parseGithubOwner } from '../git-remote.js';
+import type { Log } from '../launch-log.js';
 
 $.verbose = false;
 
@@ -62,7 +63,7 @@ export interface GithubSetupResult {
 
 interface GithubSetupOptions {
   args: GithubCliArgs;
-  log: (msg: string) => void;
+  log: Log;
   abortIfSnap: (binary: string, installHint: string) => void;
 }
 
@@ -88,21 +89,21 @@ export async function setupGithubIntegration({
   if (isMacOS) {
     const securityAvailable = spawnSync('which', ['security'], { encoding: 'utf8' }).status === 0;
     if (!securityAvailable) {
-      log(chalk.bold.red('ERROR:') + ' security command not found (expected at /usr/bin/security).');
+      log('error', 'security command not found (expected at /usr/bin/security).');
       process.exit(1);
     }
   } else {
     const secretToolAvailable = spawnSync('which', ['secret-tool'], { encoding: 'utf8' }).status === 0;
     if (!secretToolAvailable) {
-      log(chalk.bold.red('ERROR:') + ' secret-tool is not installed.');
-      log('Install it with:');
-      log('  sudo apt install libsecret-tools');
+      log('error', 'secret-tool is not installed.');
+      log('error', 'Install it with:');
+      log('error', '  sudo apt install libsecret-tools');
       process.exit(1);
     }
   }
 
   const patName = typeof ghArg === 'string' ? ghArg : basename(process.cwd());
-  log(`\nLooking up GitHub PAT for ${chalk.bold(patName)}…`);
+  log('info', `looking up the GitHub PAT for ${chalk.bold(patName)}…`);
 
   let githubToken: string;
   try {
@@ -119,17 +120,17 @@ export async function setupGithubIntegration({
   } catch {
     const githubOrg = await detectGithubOrg();
     const requiredPermissions = ['issues (read & write)', 'contents (read & write)', 'pull_requests (read & write)', 'actions (read & write)', 'workflows (read & write)'];
-    log(chalk.bold.red('ERROR:') + ` No GitHub PAT found for "${patName}".`);
-    log('Create a fine-grained PAT:');
+    log('error', `No GitHub PAT found for "${patName}".`);
+    log('error', 'Create a fine-grained PAT:');
     if (githubOrg) {
-      log(`  https://github.com/settings/personal-access-tokens/new?name=${encodeURIComponent(patName)}&expires_in=365`);
-      log(`  Then set "Resource owner" to ${chalk.bold(githubOrg)} and grant read & write for:`);
-      for (const perm of requiredPermissions) log(`    - ${perm}`);
+      log('error', `  https://github.com/settings/personal-access-tokens/new?name=${encodeURIComponent(patName)}&expires_in=365`);
+      log('error', `  Then set "Resource owner" to ${chalk.bold(githubOrg)} and grant read & write for:`);
+      for (const perm of requiredPermissions) log('error', `    - ${perm}`);
     } else {
-      log(`  https://github.com/settings/personal-access-tokens/new?name=${encodeURIComponent(patName)}&expires_in=365&issues=write&contents=write&pull_requests=write&actions=write&workflows=write`);
+      log('error', `  https://github.com/settings/personal-access-tokens/new?name=${encodeURIComponent(patName)}&expires_in=365&issues=write&contents=write&pull_requests=write&actions=write&workflows=write`);
     }
-    log('Then store it with:');
-    log(`  ${storePatHint(patName)}`);
+    log('error', 'Then store it with:');
+    log('error', `  ${storePatHint(patName)}`);
     process.exit(1);
   }
 
@@ -139,28 +140,28 @@ export async function setupGithubIntegration({
       headers: { Authorization: `token ${githubToken}` },
     });
     if (!resp.ok) {
-      log(chalk.bold.red('ERROR:') + ` GITHUB_TOKEN was rejected by GitHub (HTTP ${resp.status} ${resp.statusText}).`);
-      log('  The token is invalid, expired, or revoked. Create a new one and store it with:');
-      log(`  ${storePatHint(patName)}`);
+      log('error', `GITHUB_TOKEN was rejected by GitHub (HTTP ${resp.status} ${resp.statusText}).`);
+      log('error', '  The token is invalid, expired, or revoked. Create a new one and store it with:');
+      log('error', `  ${storePatHint(patName)}`);
       process.exit(1);
     }
     const scopes = resp.headers.get('x-oauth-scopes');
     const expiry = resp.headers.get('github-authentication-token-expiration');
     if (scopes !== null) {
       const scopeList = scopes.split(',').map(s => s.trim()).filter(Boolean);
-      log(chalk.bold.green('OK:') + ' GITHUB_TOKEN is a classic PAT.');
-      log(`  Scopes: ${scopeList.join(', ') || '(none)'}`);
+      log('ok', 'GITHUB_TOKEN is a classic PAT.');
+      log('ok', `  Scopes: ${scopeList.join(', ') || '(none)'}`);
       ghPermissionInfo = `GITHUB_TOKEN is a classic PAT with scopes: ${scopeList.join(', ') || '(none)'}`;
     } else {
       ghPermissionInfo = `GITHUB_TOKEN is a fine-grained PAT${expiry ? ` (expires ${expiry})` : ''}. ` +
         `It was created with at least these repository permissions: contents (read & write), pull_requests (read & write), actions (read & write), workflows (read & write). ` +
         `Additional permissions may have been granted beyond these.`;
 
-      log(chalk.bold.green('OK:') + ' GITHUB_TOKEN is a fine-grained PAT.');
-      if (expiry) log(`  Expires:     ${expiry}`);
+      log('ok', 'GITHUB_TOKEN is a fine-grained PAT.');
+      if (expiry) log('ok', `  Expires:     ${expiry}`);
     }
   } catch (e) {
-    log(chalk.bold.red('ERROR:') + ` Could not determine GitHub token info: ${e instanceof Error ? e.message : String(e)}`);
+    log('error', `Could not determine GitHub token info: ${e instanceof Error ? e.message : String(e)}`);
     process.exit(1);
   }
 
