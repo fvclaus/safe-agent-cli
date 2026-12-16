@@ -1,11 +1,23 @@
 # The minimal sandbox image of sbx-claude-code: sbx's stock Claude Code
-# template plus what voice dictation needs. A project's sbx/Dockerfile or the
-# user's sbxDockerfile can build on it with
+# template plus the official Node.js LTS and what voice dictation needs. A
+# project's sbx/Dockerfile or the user's sbxDockerfile can build on it with
 #   FROM safe-agent-cli/default:latest
-# to keep voice working.
+# to keep both.
+FROM node:24-slim AS node
+
 FROM docker/sandbox-templates:claude-code
 
 USER root
+
+# The template's Node is Ubuntu's nodejs package, built without TypeScript
+# support, so a `node script.ts` status line or hook fails with
+# ERR_UNKNOWN_FILE_EXTENSION. The official build strips types; /usr/local/bin
+# comes before /usr/bin on PATH.
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack
 
 # libsox-fmt-pulse: Claude Code records through SoX's `rec`, and plain `sox`
 # only brings the ALSA backend; the host's sound server is reached over

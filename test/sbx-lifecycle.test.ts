@@ -4,9 +4,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from '../src/commands/sbx-claude-code.js';
 import { launchLogEntries, resetLaunchLog } from '../src/launch-log.js';
-import { hostPorts } from '../src/sbx/host-ports.js';
+import { hostPorts } from '../src/host-ports.js';
 import { resolveHomeCopies } from '../src/sbx/lifecycle/copy.js';
 import { staleReasons } from '../src/sbx/lifecycle/lifecycle.js';
+import { baseImages } from '../src/sbx/lifecycle/template.js';
+import { readFileSync } from 'node:fs';
 import { DEFAULT_DOCKERFILE, DEFAULT_IMAGE, resolveDockerfile, sandboxNameFor } from '../src/sbx/lifecycle/project.js';
 import { recreateKey } from '../src/sbx/lifecycle/recreate-prompt.js';
 import { ok, runSteps, stage, step, warn } from '../src/sbx/lifecycle/stage-log.js';
@@ -173,5 +175,25 @@ describe('stage log', () => {
     expect(finished).toBe(true);
     await step('outside', async () => undefined);
     resetLaunchLog();
+  });
+});
+
+describe('baseImages', () => {
+  test('lists external FROM images once, skipping stages, scratch, our own images and build arguments', () => {
+    const dockerfile = [
+      'ARG BASE=x',
+      'FROM --platform=linux/amd64 node:24-slim AS node',
+      'FROM node AS again',
+      'from docker/sandbox-templates:claude-code',
+      'FROM safe-agent-cli/default:latest',
+      'FROM $BASE',
+      'FROM scratch',
+      'FROM node:24-slim',
+    ].join('\n');
+    expect(baseImages(dockerfile)).toEqual(['node:24-slim', 'docker/sandbox-templates:claude-code']);
+  });
+
+  test("the default Dockerfile's bases are the stock template and the official Node image", () => {
+    expect(baseImages(readFileSync(DEFAULT_DOCKERFILE, 'utf8'))).toEqual(['node:24-slim', 'docker/sandbox-templates:claude-code']);
   });
 });
