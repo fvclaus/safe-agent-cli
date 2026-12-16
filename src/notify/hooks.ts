@@ -1,21 +1,25 @@
-// The sandbox is a microVM with no route to the host's desktop, so its
-// settings.json gets `http` hooks that POST each hook event to the relay on
-// the host (reached as host.docker.internal, which the network policy's
-// `localhost` entry allows). The relay hands every payload to the user's
-// sbxNotifyCommand; which events matter is that command's business.
+// Claude Code reports to the notification relay (relay.ts) through `http`
+// hooks: from an sbx sandbox at host.docker.internal (which the network
+// policy's `localhost` entry allows), from a session on the host at 127.0.0.1.
+// The relay shows a notification when Claude Code's own Notification event
+// asks for attention and dismisses it as soon as the conversation moves on.
 
 const HOOK_TIMEOUT_SECONDS = 2;
 
-/** Every event a desktop notifier typically shows on or dismisses on. */
-export const NOTIFY_HOOK_EVENTS = [
-  'Notification',
-  'PermissionRequest',
-  'Stop',
-  'UserPromptSubmit',
-  'PreToolUse',
-  'PostToolUse',
-  'SessionEnd',
-] as const;
+/** Claude Code's delayed "needs your attention" event, the one that shows a notification. */
+export const NOTIFY_SHOW_EVENT = 'Notification';
+
+/** Events that mean the user is back, so whatever the session has on screen is dismissed. */
+export const NOTIFY_DISMISS_EVENTS: readonly string[] = ['UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'SessionEnd'];
+
+/** Moments that can notify at once instead of waiting for Claude Code's own Notification delay. */
+export type NotifyImmediate = 'permission' | 'finished';
+
+/** The hook event that reports each immediate moment. */
+export const NOTIFY_IMMEDIATE_EVENTS: Readonly<Record<NotifyImmediate, string>> = {
+  permission: 'PermissionRequest',
+  finished: 'Stop',
+};
 
 export interface HttpHookHandler {
   type: 'http';
@@ -29,18 +33,30 @@ export interface HookRegistration {
   handler: HttpHookHandler;
 }
 
-export function notifyHookUrl(relayPort: number): string {
+/** The relay's URL as an sbx sandbox reaches it. */
+export function sandboxHookUrl(relayPort: number): string {
   return `http://host.docker.internal:${relayPort}/`;
 }
 
-export function notifyHookRegistrations(relayPort: number): HookRegistration[] {
-  return NOTIFY_HOOK_EVENTS.map((event) => ({
+/** The relay's URL as a session on the host reaches it. */
+export function hostHookUrl(relayPort: number): string {
+  return `http://127.0.0.1:${relayPort}/`;
+}
+
+/** The events Claude Code should report: the show event, the dismiss events, and one per immediate moment asked for. */
+export function notifyHookEvents(immediate: readonly NotifyImmediate[]): string[] {
+  return [NOTIFY_SHOW_EVENT, ...NOTIFY_DISMISS_EVENTS, ...immediate.map((moment) => NOTIFY_IMMEDIATE_EVENTS[moment])];
+}
+
+/** One relay handler per event to report. */
+export function notifyHookRegistrations(url: string, immediate: readonly NotifyImmediate[]): HookRegistration[] {
+  return notifyHookEvents(immediate).map((event) => ({
     event,
-    handler: { type: 'http', url: notifyHookUrl(relayPort), timeout: HOOK_TIMEOUT_SECONDS },
+    handler: { type: 'http', url, timeout: HOOK_TIMEOUT_SECONDS },
   }));
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+export function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 

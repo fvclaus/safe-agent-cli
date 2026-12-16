@@ -2,12 +2,11 @@
 import { SKIP_UPDATE_FLAG } from '../claude-update.js';
 import { SKIP_SETTINGS_SCHEMA_FLAG } from '../claude-settings-validation.js';
 import { log } from '../launch-log.js';
-import { hostPorts } from '../sbx/host-ports.js';
+import { hostPorts } from '../host-ports.js';
 import { runHostSteps } from '../sbx/host-steps.js';
 import { launchClaude, openShell, prepareSandbox } from '../sbx/lifecycle/lifecycle.js';
 import { resolveProject } from '../sbx/lifecycle/project.js';
 import { runHub } from '../sbx/messaging/bridge.js';
-import { NOTIFY_COMMAND_ENV, runRelay } from '../sbx/notify/relay.js';
 
 interface Args {
   command: 'launch' | 'shell';
@@ -77,8 +76,8 @@ Every launch also:
   - connects the sandbox to the cross-session messaging hub (127.0.0.1:${ports.hub});
   - makes your microphone reachable for voice dictation (PipeWire TCP on
     127.0.0.1:${ports.voice}, no authentication, while the hub runs);
-  - runs sbxNotifyCommand on the host for the sandbox's hook events, when set
-    (relay on 127.0.0.1:${ports.relay}).
+  - shows a desktop notification when a session in the sandbox needs you
+    (relay on 127.0.0.1:${ports.relay}; off with "notifications": false).
 
 State: ~/.local/state/safe-agent-cli/sbx/ ($XDG_STATE_HOME/safe-agent-cli/sbx).
 `);
@@ -88,12 +87,6 @@ async function main(): Promise<void> {
   const [first] = process.argv.slice(2);
   if (first === '__hub') {
     await runHub();
-    return;
-  }
-  if (first === '__relay') {
-    const command = process.env[NOTIFY_COMMAND_ENV];
-    if (!command) throw new Error(`${NOTIFY_COMMAND_ENV} is not set`);
-    runRelay(hostPorts().relay, command);
     return;
   }
 

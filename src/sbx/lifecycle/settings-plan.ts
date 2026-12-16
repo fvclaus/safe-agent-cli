@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type HookRegistration, withNotifyHooks } from '../notify/hooks.js';
+import { type HookRegistration, withNotifyHooks } from '../../notify/hooks.js';
 import { sandboxHome } from './sandbox-home.js';
 import { runCommand } from './sbx-cli.js';
 import { info, ok, warn } from './stage-log.js';

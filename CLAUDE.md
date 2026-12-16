@@ -50,6 +50,8 @@ MUST use **bun** for all package management and script execution. NEVER use npm,
   Thin public entrypoints.
 - [src/commands/sbx-claude-code-generic.ts](src/commands/sbx-claude-code-generic.ts)
   Prepares an sbx launch on the host and hands over to a user-supplied sandbox script — see the sbx section below.
+- [src/notify/](src/notify/)
+  Desktop notifications for both Claude launch paths — see "Desktop notifications" below.
 - [src/commands/sbx-claude-code.ts](src/commands/sbx-claude-code.ts)
   The same host preparation, then its own sbx lifecycle ([src/sbx/lifecycle/](src/sbx/lifecycle/)) — see
   "sbx launches with the built-in lifecycle" below.
@@ -141,10 +143,12 @@ folder>`). Its lines carry `[stage/step]` after the level prefix (`src/sbx/lifec
   `~/.claude/{agents,commands,rules,hooks,output-styles,workflows}` (linked into the sandbox's `~/.claude`), and
   the parent folder of every symlink target directly inside those.
 - Image, first match: `<project>/sbx/Dockerfile`, `sbxDockerfile`, the built-in
-  [src/sbx/default.Dockerfile](src/sbx/default.Dockerfile) (stock template plus voice; always built, tagged
-  `safe-agent-cli/default:latest` for others to start `FROM`). Builds are hash-gated
-  (`src/sbx/lifecycle/template.ts`).
-- A sandbox whose Dockerfile hash or mounts differ from its record, or that has none, is offered for
+  [src/sbx/default.Dockerfile](src/sbx/default.Dockerfile) (stock template plus the official Node.js LTS, which
+  runs `.ts` status lines and hooks, and voice; always built, tagged `safe-agent-cli/default:latest` for others
+  to start `FROM`). Builds are hash-gated (`src/sbx/lifecycle/template.ts`): the hash covers the Dockerfile and
+  the ids of its external `FROM` images, which are pulled at most once per local calendar day, so an updated
+  upstream image rebuilds the image and makes the sandbox stale.
+- A sandbox whose image hash or mounts differ from its record, or that has none, is offered for
   recreation in a keyboard prompt (`src/sbx/lifecycle/recreate-prompt.tsx`; without a terminal it is kept with
   a `WARNING:`).
 - Every launch adds `localhost` plus `sbxNetworkAllow` to sbx's machine-wide network policy, copies approved
@@ -152,15 +156,31 @@ folder>`). Its lines carry `[stage/step]` after the level prefix (`src/sbx/lifec
   `enabledPlugins`, `extraKnownMarketplaces`, `model`, `effortLevel`, `statusLine` and `crossSessionInbound`
   into the sandbox's settings.json, installs the enabled plugins, copies `keybindings.json`, and runs
   `claude update` inside at most once per local calendar day (`--skip-update` skips it).
-- Host listeners bind 127.0.0.1 on a block of three ports derived from the uid (`src/sbx/host-ports.ts`), so
+- Host listeners bind 127.0.0.1 on a block of three ports derived from the uid (`src/host-ports.ts`), so
   two accounts never collide: the cross-session messaging hub (`src/sbx/messaging/`, run by Bun as the hidden
   `__hub` subcommand, one per account, spokes run by the sandbox's `node`), PipeWire's PulseAudio TCP module
   for voice (loaded by the hub while it runs, no authentication; `src/sbx/voice.ts`), and the notification
-  relay (`src/sbx/notify/`, hidden `__relay`), which hands every hook event the sandbox posts to the user's
-  `sbxNotifyCommand` on stdin. Messaging has no off switch; a launch stops while claude-generic's hub
+  relay (see "Desktop notifications"). Messaging has no off switch; a launch stops while claude-generic's hub
   (127.0.0.1:8766) runs on the account.
 - Records live one file per sandbox and per image under `$XDG_STATE_HOME/safe-agent-cli/sbx/` (default
   `~/.local/state`), next to the hub's and relay's logs (`src/sbx/lifecycle/records.ts`).
+
+## Desktop notifications
+
+`safe-claude-code` and `sbx-claude-code` show a desktop notification when a session needs attention
+(`src/notify/`, Linux only). Claude Code's `http` hooks post every relevant hook event to a relay on the host:
+from a session on the host at `127.0.0.1`, through the flag settings (`--settings`), whose hooks Claude Code
+merges with those of every settings file; from a sandbox at `host.docker.internal`, written into its
+settings.json. The relay (`src/notify/relay-main.ts`, one per account on the uid-derived port, detached,
+replaced on every launch so it runs the current code and settings) shows a notification on Claude Code's own
+`Notification` event (permission, idle and question prompts) and dismisses it on `UserPromptSubmit`,
+`PreToolUse`, `PostToolUse` and `SessionEnd`, or after `notifyTimeoutSeconds` (default 30, 0 = until the
+session moves on). `notifyImmediate` adds `PermissionRequest` and/or `Stop` to notify without Claude Code's
+delay. It talks to `org.freedesktop.Notifications` through `gdbus`, which hands out ids to replace and close
+a notification; what is on screen is kept in `notify-active.json`, so a successor relay can close what its
+predecessor opened. Settings: `notifications` (default true), `notifyTimeoutSeconds`, `notifyImmediate`,
+`notifyDebug` (the relay logs every payload). Anything that stops notifications (another OS, no `gdbus`, a
+foreign program on the port) is a `WARNING:`, never a stop. State and log: `$XDG_STATE_HOME/safe-agent-cli/notify/`.
 
 ## Project defaults
 

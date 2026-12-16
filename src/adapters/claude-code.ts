@@ -10,11 +10,14 @@ import { claudeSettingsPaths, SKIP_SETTINGS_SCHEMA_FLAG, verifyClaudeSettingsOrE
 import { ensureDefaultModel } from '../default-model.js';
 import { ensureDefaultEffortLevel } from '../default-effort-level.js';
 import { mergeReadPaths, safeChainReadPaths } from '../safe-chain.js';
-import { loadUserSettings } from '../user-settings.js';
+import { loadUserSettings, type UserSettings } from '../user-settings.js';
 import { expandHome, formatGenerateSummary, generateClaudeLocalMd, type MatchContext } from '../claude-fragments.js';
 import { isRtkHookInstalled, missingRtkWritePaths, rtkInitializationFailures } from '../rtk.js';
 import { resolveRealBwrap } from '../real-bwrap.js';
 import { bwrapStubDir, verifyBwrapStubOrExit } from '../bwrap-stub.js';
+import { hostPorts } from '../host-ports.js';
+import { hostHookUrl, notifyHookRegistrations, withNotifyHooks } from '../notify/hooks.js';
+import { ensureNotifyRelay, relayOptionsFrom } from '../notify/relay.js';
 
 // The bwrap shim and git-sandboxed, both run from here.
 const BIN_DIR = fileURLToPath(new URL('../bin/', import.meta.url)).replace(/\/$/, '');
@@ -305,12 +308,29 @@ function generateClaudeLocalMdOrExit(
 export function buildFlagSettingsArgs(
   credentialEnv: Record<string, string>,
   writableDirs: string[],
+  hooks: Record<string, unknown> = {},
 ): string[] {
   const settings: Record<string, unknown> = {};
   if (Object.keys(credentialEnv).length > 0) settings['env'] = credentialEnv;
   if (writableDirs.length > 0) settings['sandbox'] = { filesystem: { allowWrite: writableDirs } };
+  if (Object.keys(hooks).length > 0) settings['hooks'] = hooks;
   return Object.keys(settings).length > 0 ? ['--settings', JSON.stringify(settings)] : [];
 }
+
+/**
+ * The notification relay's hooks for this session, as a `hooks` settings
+ * value, or none when notifications are off or unavailable. They ride the flag
+ * settings, which Claude Code merges with the hooks of every settings file.
+ */
+async function notifyHooks(settings: UserSettings): Promise<Record<string, unknown>> {
+  if (!(await ensureNotifyRelay(hostPorts().relay, relayOptionsFrom(settings), log))) return {};
+  const url = hostHookUrl(hostPorts().relay);
+  const withHooks = withNotifyHooks({}, url, notifyHookRegistrations(url, settings.notifyImmediate));
+  return (withHooks?.['hooks'] as Record<string, unknown> | undefined) ?? {};
+}
+
+// Set by prepareLaunch, read by buildLaunchArgs.
+let sessionHooks: Record<string, unknown> = {};
 
 export const claudeCodeAdapter: AgentAdapter = {
   programName: 'safe-claude-code',
@@ -379,9 +399,10 @@ export const claudeCodeAdapter: AgentAdapter = {
     ensureDefaultModel(settings.defaultClaudeModel, log);
     ensureProjectSettingsJson();
     ensureUserSafeChainReadAccess();
+    sessionHooks = await notifyHooks(settings);
   },
   buildLaunchArgs: (context): string[] => [
-    ...buildFlagSettingsArgs(context.credentialEnv, context.writableDirs),
+    ...buildFlagSettingsArgs(context.credentialEnv, context.writableDirs, sessionHooks),
     ...(context.systemInstructionText
       ? ['--append-system-prompt', context.systemInstructionText]
       : []),

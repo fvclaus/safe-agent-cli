@@ -21,7 +21,7 @@ describe('userSettingsPath', () => {
 describe('parseUserSettings', () => {
   test('empty object yields defaults with no issues', () => {
     const r = parseUserSettings('{}');
-    expect(r.settings).toEqual({ checkRtk: false });
+    expect(r.settings).toEqual({ checkRtk: false, notifications: true, notifyTimeoutSeconds: 30, notifyImmediate: [], notifyDebug: false });
     expect(r.settings.claudeFragmentsDir).toBeUndefined();
     expect(r.errors).toEqual([]);
   });
@@ -116,14 +116,12 @@ describe('parseUserSettings', () => {
       sbxDockerfile: '~/sbx/Dockerfile',
       sbxNetworkAllow: ['*.npmjs.org', 'github.com'],
       sbxCopyFiles: ['~/shared-work/claude/statusline.ts'],
-      sbxNotifyCommand: 'bash ~/.claude/hooks/notify.sh',
     }));
     expect(r.errors).toEqual([]);
     expect(r.settings).toMatchObject({
       sbxDockerfile: '~/sbx/Dockerfile',
       sbxNetworkAllow: ['*.npmjs.org', 'github.com'],
       sbxCopyFiles: ['~/shared-work/claude/statusline.ts'],
-      sbxNotifyCommand: 'bash ~/.claude/hooks/notify.sh',
     });
   });
 
@@ -135,9 +133,29 @@ describe('parseUserSettings', () => {
     }
   });
 
-  test('empty sbxDockerfile, sbxNotifyCommand or sbxNetworkAllow entries are errors', () => {
+  test('notifications default to on, 30 s, nothing immediate, no debug', () => {
+    expect(parseUserSettings('{}').settings).toMatchObject({
+      notifications: true,
+      notifyTimeoutSeconds: 30,
+      notifyImmediate: [],
+      notifyDebug: false,
+    });
+  });
+
+  test('reads the notification keys', () => {
+    const r = parseUserSettings('{"notifications": false, "notifyTimeoutSeconds": 0, "notifyImmediate": ["finished", "permission", "finished"], "notifyDebug": true}');
+    expect(r.errors).toEqual([]);
+    expect(r.settings).toMatchObject({ notifications: false, notifyTimeoutSeconds: 0, notifyImmediate: ['finished', 'permission'], notifyDebug: true });
+  });
+
+  test('malformed notification keys are errors', () => {
+    for (const content of ['{"notifications": "yes"}', '{"notifyTimeoutSeconds": -1}', '{"notifyImmediate": ["later"]}', '{"notifyDebug": 1}']) {
+      expect(parseUserSettings(content).errors).toHaveLength(1);
+    }
+  });
+
+  test('empty sbxDockerfile or sbxNetworkAllow entries are errors', () => {
     expect(parseUserSettings('{"sbxDockerfile": ""}').errors).toHaveLength(1);
-    expect(parseUserSettings('{"sbxNotifyCommand": 3}').errors).toHaveLength(1);
     expect(parseUserSettings('{"sbxNetworkAllow": ["ok", ""]}').errors).toHaveLength(1);
   });
 

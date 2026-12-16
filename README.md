@@ -95,7 +95,10 @@ prevent.
 | `sbxDockerfile` | string | unset | Dockerfile `sbx-claude-code` builds the sandbox image from when the project has no `sbx/Dockerfile`; `~` is expanded. Unset means the built-in minimal image. Start it with `FROM safe-agent-cli/default:latest` to keep voice working. |
 | `sbxNetworkAllow` | string[] | unset | Hosts `sbx-claude-code` adds to sbx's machine-wide network policy on every launch, next to `localhost` (exact hosts, `*.` wildcards, `host:port`). |
 | `sbxCopyFiles` | string[] | unset | `~/...` files `sbx-claude-code` copies into the sandbox on every launch, to the same `~`-relative path (e.g. the script your `statusLine` runs). |
-| `sbxNotifyCommand` | string | unset | Shell command `sbx-claude-code` runs on the host for every hook event a sandbox reports (`Notification`, `PermissionRequest`, `Stop`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `SessionEnd`), with the hook's JSON on stdin, e.g. your desktop notification hook. Unset means no notification hooks. |
+| `notifications` | boolean | `true` | Desktop notifications (Linux, needs `gdbus`) when a `safe-claude-code` or `sbx-claude-code` session asks for permission, a question, or is idle; dismissed once the session moves on. |
+| `notifyTimeoutSeconds` | number | `30` | Seconds a notification stays on screen; `0` keeps it until the session moves on. |
+| `notifyImmediate` | string[] | `[]` | `"permission"` and/or `"finished"`: notify at once when a permission prompt opens or Claude stops, instead of after Claude Code's own delay (about 6 s and 60 s). |
+| `notifyDebug` | boolean | `false` | The notification relay logs every hook payload, message text included, to `~/.local/state/safe-agent-cli/notify/notify-relay.log`. |
 | `sbxSymlinkScanExcludeDirs` | string[] | unset | Extra directory names both sbx entrypoints skip when scanning the project for symlinks pointing outside it, in addition to `node_modules`, `.git`, `dist`, `build`, `.next`, `target` and `vendor`. |
 
 Example:
@@ -319,7 +322,8 @@ same, so it can point you here when a mount looks wrong.
 - `src/adapters/claude-code.ts` — Claude-specific settings handling, env injection, and launch args.
 - `src/adapters/codex.ts` — Codex-specific config/env mapping and launch args.
 - `src/commands/claude-code.tsx`, `src/commands/codex.tsx` — Thin public entrypoints.
-- `src/commands/sbx-claude-code.ts`, `src/sbx/lifecycle/`, `src/sbx/messaging/`, `src/sbx/notify/`, `src/sbx/voice.ts`, `src/sbx/default.Dockerfile` — The built-in sbx lifecycle of `sbx-claude-code`.
+- `src/commands/sbx-claude-code.ts`, `src/sbx/lifecycle/`, `src/sbx/messaging/`, `src/sbx/voice.ts`, `src/sbx/default.Dockerfile` — The built-in sbx lifecycle of `sbx-claude-code`.
+- `src/notify/` — Desktop notifications for `safe-claude-code` and `sbx-claude-code`: the hooks, and the relay that shows and dismisses them.
 - `src/commands/sbx-claude-code-generic.ts`, `src/sbx/` — Host-side preparation of an sbx launch (settings validation, `sandbox.enabled: false`, project defaults, symlink approvals turned into `--copy` switches, fragments) before handing over to a user-supplied sandbox script.
 - `src/claude-fragments.ts`, `src/fragments/` — CLAUDE.local.md generation and the built-in fragments.
 - `src/user-settings.ts` — Strict parsing of `~/.config/safe-agent-cli/settings.json`.

@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Log } from './launch-log.js';
+import type { NotifyImmediate } from './notify/hooks.js';
+import { DEFAULT_NOTIFY_TIMEOUT_SECONDS } from './notify/relay.js';
 
 // safe-agent-cli's own user settings, distinct from the .claude/settings*.json
 // files owned by Claude Code. Optional file; every setting has a default.
@@ -50,15 +52,25 @@ export interface UserSettings {
    * the same `~`-relative path there (e.g. a statusLine script).
    */
   sbxCopyFiles?: string[];
-  /**
-   * Shell command run on the host for every Claude Code hook event the
-   * sandbox reports through the notification relay, with the hook's JSON on
-   * stdin. Unset means sandboxes get no notification hooks.
-   */
-  sbxNotifyCommand?: string;
+  /** Desktop notifications when a Claude session needs attention (safe-claude-code and sbx-claude-code). */
+  notifications: boolean;
+  /** Seconds a notification stays on screen; 0 keeps it until the session moves on. */
+  notifyTimeoutSeconds: number;
+  /** Moments that notify at once instead of after Claude Code's own delay. */
+  notifyImmediate: NotifyImmediate[];
+  /** The relay also logs the raw payload of every request, message text included. */
+  notifyDebug: boolean;
 }
 
-const DEFAULTS: UserSettings = { checkRtk: false };
+const DEFAULTS: UserSettings = {
+  checkRtk: false,
+  notifications: true,
+  notifyTimeoutSeconds: DEFAULT_NOTIFY_TIMEOUT_SECONDS,
+  notifyImmediate: [],
+  notifyDebug: false,
+};
+
+const NOTIFY_IMMEDIATE_VALUES: readonly NotifyImmediate[] = ['permission', 'finished'];
 
 // Keys tolerated without an error but carrying no meaning for us.
 const IGNORED_KEYS = new Set(['$schema']);
@@ -67,10 +79,13 @@ const KNOWN_KEYS = [
   'checkRtk',
   'claudeFragmentsDir',
   'defaultClaudeModel',
+  'notifications',
+  'notifyDebug',
+  'notifyImmediate',
+  'notifyTimeoutSeconds',
   'sbxCopyFiles',
   'sbxDockerfile',
   'sbxNetworkAllow',
-  'sbxNotifyCommand',
   'sbxSymlinkScanExcludeDirs',
 ];
 
@@ -112,12 +127,24 @@ export function parseUserSettings(content: string): ParsedUserSettings {
   const settings: UserSettings = { ...DEFAULTS };
 
   for (const [key, value] of Object.entries(obj)) {
-    if (key === 'checkRtk') {
+    if (key === 'checkRtk' || key === 'notifications' || key === 'notifyDebug') {
       if (typeof value !== 'boolean') {
-        errors.push(`"checkRtk" must be a boolean, got ${JSON.stringify(value)}`);
+        errors.push(`"${key}" must be a boolean, got ${JSON.stringify(value)}`);
         continue;
       }
-      settings.checkRtk = value;
+      settings[key] = value;
+    } else if (key === 'notifyTimeoutSeconds') {
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+        errors.push(`"notifyTimeoutSeconds" must be a number of seconds >= 0 (0 = until the session moves on), got ${JSON.stringify(value)}`);
+        continue;
+      }
+      settings.notifyTimeoutSeconds = value;
+    } else if (key === 'notifyImmediate') {
+      if (!Array.isArray(value) || !value.every((v) => NOTIFY_IMMEDIATE_VALUES.includes(v as NotifyImmediate))) {
+        errors.push(`"notifyImmediate" must be an array of "permission" and/or "finished", got ${JSON.stringify(value)}`);
+        continue;
+      }
+      settings.notifyImmediate = [...new Set(value as NotifyImmediate[])];
     } else if (key === 'claudeFragmentsDir') {
       if (typeof value !== 'string' || value.trim() === '') {
         errors.push(`"claudeFragmentsDir" must be a non-empty string, got ${JSON.stringify(value)}`);
@@ -136,7 +163,7 @@ export function parseUserSettings(content: string): ParsedUserSettings {
         continue;
       }
       settings.defaultClaudeModel = value;
-    } else if (key === 'sbxDockerfile' || key === 'sbxNotifyCommand') {
+    } else if (key === 'sbxDockerfile') {
       if (typeof value !== 'string' || value.trim() === '') {
         errors.push(`"${key}" must be a non-empty string, got ${JSON.stringify(value)}`);
         continue;

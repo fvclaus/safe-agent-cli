@@ -5,7 +5,7 @@ import { connect as netConnect, createServer as netCreateServer } from 'node:net
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hostPorts } from '../host-ports.js';
+import { hostPorts } from '../../host-ports.js';
 import { readJsonFile, sbxStateDir, writeJsonFile } from '../lifecycle/records.js';
 import { requireOk, runCommand } from '../lifecycle/sbx-cli.js';
 import { info, ok } from '../lifecycle/stage-log.js';

@@ -1,9 +1,9 @@
 import { homedir } from 'node:os';
 import type { UserSettings } from '../../user-settings.js';
-import { hostPorts } from '../host-ports.js';
+import { hostPorts } from '../../host-ports.js';
 import { detectClaudeGenericHub, ensureMessaging } from '../messaging/bridge.js';
-import { notifyHookRegistrations, notifyHookUrl } from '../notify/hooks.js';
-import { ensureNotifyRelay } from '../notify/relay.js';
+import { notifyHookRegistrations, sandboxHookUrl } from '../../notify/hooks.js';
+import { ensureNotifyRelay, relayOptionsFrom } from '../../notify/relay.js';
 import { pulseServer, voiceReadyInSandbox } from '../voice.js';
 import { copyHomeFiles, copySymlinkTargets, resolveHomeCopies } from './copy.js';
 import { applyKeybindings, linkGlobalConfig, updateClaudeInSandbox } from './host-sync.js';
@@ -17,7 +17,7 @@ import { promptRecreate } from './recreate-prompt.js';
 import { sandboxHome } from './sandbox-home.js';
 import { requireOk, runCommand, runInherit } from './sbx-cli.js';
 import { commitSandboxSettings, emptySettingsPlan, planHostSettings, readHostSettings } from './settings-plan.js';
-import { info, ok, runSteps, skip, stage, warn } from './stage-log.js';
+import { info, ok, runSteps, skip, stage, tagged, warn } from './stage-log.js';
 import { ensureTemplate } from './template.js';
 
 // The built-in sbx lifecycle of sbx-claude-code, in stages:
@@ -57,7 +57,7 @@ export function staleReasons(
 ): string[] {
   if (!record) return ['there is no record of the image and mounts it was created with'];
   const reasons: string[] = [];
-  if (record.dockerfileHash !== dockerfileHash) reasons.push('its image was built from a different Dockerfile');
+  if (record.dockerfileHash !== dockerfileHash) reasons.push('its image was built from a different Dockerfile or base image');
   if (JSON.stringify(record.mounts) !== JSON.stringify(mounts)) {
     const added = mounts.filter((m) => !record.mounts.includes(m));
     const removed = record.mounts.filter((m) => !mounts.includes(m));
@@ -143,14 +143,13 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
   });
 
   const hostSettings = readHostSettings(home);
-  const plan = emptySettingsPlan(notifyHookUrl(ports.relay));
+  const plan = emptySettingsPlan(sandboxHookUrl(ports.relay));
   let voice = false;
   await stage('setup', () =>
     runSteps([
       ['notifications', async () => {
-        const relaying = await ensureNotifyRelay(ports.relay, userSettings.sbxNotifyCommand);
-        if (!relaying) skip('desktop notifications (sbxNotifyCommand is not set)');
-        plan.hooks = relaying ? notifyHookRegistrations(ports.relay) : [];
+        const relaying = await ensureNotifyRelay(ports.relay, relayOptionsFrom(userSettings), tagged);
+        plan.hooks = relaying ? notifyHookRegistrations(plan.hookUrl, userSettings.notifyImmediate) : [];
       }],
       ['messaging', () => ensureMessaging(name)],
       ['voice', async () => {

@@ -20,8 +20,8 @@ export function contextTag(ctx: LogContext | undefined = context.getStore()): st
   return `[${ctx.step ? `${ctx.stage}/${ctx.step}` : ctx.stage}] `;
 }
 
-/** Logs at `level`, with the context tag in front of every line of `message`. */
-function tagged(level: LaunchLogLevel, message: string): void {
+/** Logs at `level`, with the context tag in front of every line of `message`; a `Log` for shared code. */
+export function tagged(level: LaunchLogLevel, message: string): void {
   const tag = contextTag();
   log(level, message.split('\n').map((line) => `${tag}${line}`).join('\n'));
 }

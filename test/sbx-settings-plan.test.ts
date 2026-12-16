@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { notifyHookRegistrations, notifyHookUrl, withNotifyHooks } from '../src/sbx/notify/hooks.js';
+import { notifyHookRegistrations, sandboxHookUrl, withNotifyHooks } from '../src/notify/hooks.js';
 import { pluginInstallPlan } from '../src/sbx/lifecycle/plugins.js';
 import {
   applySettingsPlan,
@@ -9,8 +9,8 @@ import {
 } from '../src/sbx/lifecycle/settings-plan.js';
 
 const PORT = 23014;
-const URL = notifyHookUrl(PORT);
-const ALL = notifyHookRegistrations(PORT);
+const URL = sandboxHookUrl(PORT);
+const ALL = notifyHookRegistrations(URL, []);
 const ours = { type: 'http', url: URL, timeout: 2 };
 
 describe('buildSettingsPatch', () => {
@@ -96,10 +96,10 @@ describe('withNotifyHooks', () => {
   });
 
   test('replaces the handlers of another relay port instead of duplicating them', () => {
-    const otherUrl = notifyHookUrl(PORT + 3);
-    const withOther = withNotifyHooks({}, otherUrl, notifyHookRegistrations(PORT + 3)) as Record<string, unknown>;
+    const otherUrl = sandboxHookUrl(PORT + 3);
+    const withOther = withNotifyHooks({}, otherUrl, notifyHookRegistrations(otherUrl, [])) as Record<string, unknown>;
     const swapped = withNotifyHooks(withNotifyHooks(withOther, otherUrl, []) ?? withOther, URL, ALL);
-    expect(hooksOf(swapped)['Stop']).toEqual([{ hooks: [ours] }]);
+    expect(hooksOf(swapped)['Notification']).toEqual([{ hooks: [ours] }]);
   });
 
   test('is idempotent: a second pass changes nothing', () => {

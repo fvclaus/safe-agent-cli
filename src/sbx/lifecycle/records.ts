@@ -1,6 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
+import { readJsonFile, stateDir, writeJsonFile } from '../../state-files.js';
+
+export { readJsonFile, writeJsonFile };
 
 // One JSON file per sandbox and per template, rather than a key in the shared
 // state.json: two launches in different projects then never read-modify-write
@@ -23,25 +25,7 @@ export interface TemplateRecord {
 
 /** `$XDG_STATE_HOME/safe-agent-cli/sbx`, default `~/.local/state/safe-agent-cli/sbx`. */
 export function sbxStateDir(env: NodeJS.ProcessEnv = process.env, home: string = homedir()): string {
-  const xdg = env['XDG_STATE_HOME']?.trim();
-  return join(xdg || join(home, '.local', 'state'), 'safe-agent-cli', 'sbx');
-}
-
-export function readJsonFile<T>(path: string): T | undefined {
-  if (!existsSync(path)) return undefined;
-  try {
-    return JSON.parse(readFileSync(path, 'utf8')) as T;
-  } catch {
-    return undefined;
-  }
-}
-
-/** Writes through a temp file and a rename, so a reader never sees half a file. */
-export function writeJsonFile(path: string, value: unknown): void {
-  mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`);
-  renameSync(tmp, path);
+  return stateDir('sbx', env, home);
 }
 
 function sandboxRecordPath(stateDir: string, sandboxName: string): string {

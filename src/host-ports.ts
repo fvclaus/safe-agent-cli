@@ -1,5 +1,5 @@
-// The host-side listeners of an sbx-claude-code launch (messaging hub, voice,
-// notification relay) bind the host's loopback, which every account on the
+// The host-side listeners (sbx-claude-code's messaging hub and voice, and the
+// notification relay that sbx-claude-code and safe-claude-code share) bind the host's loopback, which every account on the
 // machine shares. Each account therefore gets its own block of three ports,
 // derived from its uid: stateless, the same on every launch, and never the
 // block of another account (claude-generic, run by another account, uses
