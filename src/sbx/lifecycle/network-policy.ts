@@ -1,4 +1,5 @@
 import { createInterface } from 'node:readline/promises';
+import { ErrorWithFixCommands } from '../../launch-log.js';
 import { requireOk, runCommand, type CommandResult } from './sbx-cli.js';
 import { info, ok } from './stage-log.js';
 
@@ -23,7 +24,10 @@ export async function networkPolicyStatus(): Promise<NetworkPolicyStatus> {
 export async function ensureNetworkPolicyInitialized(status: NetworkPolicyStatus): Promise<void> {
   if (status !== 'uninitialized') return;
   if (!process.stdin.isTTY) {
-    throw new Error("sbx's network policy is not initialized; run `sbx policy init balanced` (or allow-all / deny-all) once");
+    throw new ErrorWithFixCommands(
+      "sbx's network policy is not initialized; initialize it once (allow-all or deny-all instead of balanced also work):",
+      ['sbx policy init balanced'],
+    );
   }
   const rl = createInterface({ input: process.stdin, output: process.stderr });
   let answer: string;

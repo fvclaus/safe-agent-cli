@@ -155,7 +155,8 @@ function checkOriginHead(): void {
 function abortOriginHead(problem: string): never {
   log('error', problem);
   log('error', 'Worktrees created by agents would use the wrong base branch.');
-  log('error', 'Fix with: git remote set-head origin --auto');
+  log('error', 'Fix with:');
+  log('error', '  git remote set-head origin --auto', { command: true });
   process.exit(1);
 }
 

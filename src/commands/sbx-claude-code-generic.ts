@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { log } from '../launch-log.js';
+import { log, logFatal } from '../launch-log.js';
 import { SKIP_SETTINGS_SCHEMA_FLAG } from '../claude-settings-validation.js';
 import { genericScriptArgs, requireGenericScript, runGenericScript } from '../sbx/generic-script.js';
 import { runHostSteps } from '../sbx/host-steps.js';
@@ -146,8 +146,7 @@ async function main(): Promise<void> {
 
 if (import.meta.main) {
   main().catch((e: unknown) => {
-    const msg = e instanceof Error ? e.message : String(e);
-    log('error', msg);
+    logFatal(e);
     process.exit(1);
   });
 }

@@ -236,7 +236,7 @@ readable in the terminal) and additionally hands them to a Claude Code mod, `src
 - Only in fullscreen: in the default renderer the mod does nothing (scrollback already holds the output).
 - `log(level, msg)` starts every line of `msg` with its level's label, so no line goes without one: `OK:`
   (green), `WARNING:` (yellow), `ERROR:` (red), `INFO:` (blue) or `SKIP:` (gray), the same colors in the terminal
-  and in the mod's pane. A command to copy is one line. Help text goes to stdout without labels. The Ink prompt
+  and in the mod's pane. A command to copy is one line (see the clipboard below). Help text goes to stdout without labels. The Ink prompt
   screens are not part of the log.
 - With a warning the pane takes focus and stays until dismissed (Esc); without one it takes no focus and closes
   after 30 seconds. When the terminal is too narrow for a pane to open on its own, a one-line hint above the
@@ -252,6 +252,12 @@ readable in the terminal) and additionally hands them to a Claude Code mod, `src
 Since only warnings are worth interrupting for, anything that should stop a launch is an `ERROR:` that exits.
 `WARNING:` is reserved for what a launch can continue past: a global `~/.claude/CLAUDE.md`, a slow symlink
 scan, and notices that are followed by an interactive prompt anyway.
+
+A command the user has to run to fix an aborted launch is logged on its own line with `log('error', cmd, {
+command: true })` (a thrown `ErrorWithFixCommands` carries them to the entrypoint's `logFatal`). When the process
+exits with a nonzero code, those commands are copied to the clipboard, one per line, and an `INFO:` line says so
+(`src/clipboard.ts`: `pbcopy` on macOS, else `wl-copy` under Wayland, then `xclip` or `xsel` under X11); a failed
+copy is a `WARNING:` naming the reason.
 
 ## Generated CLAUDE.local.md of other folders
 

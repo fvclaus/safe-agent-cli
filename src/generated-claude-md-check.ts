@@ -150,8 +150,12 @@ export function formatForeignGeneratedClaudeMdError(
       'this session:',
     ...lines,
     'Remove them, then launch again:',
-    `  rm ${found.map(f => shellQuote(f.path)).join(' ')}`,
   ].join('\n');
+}
+
+/** The command that removes every file `found` lists. */
+export function foreignGeneratedClaudeMdRemoveCommand(found: readonly ForeignGeneratedClaudeMd[]): string {
+  return `rm ${found.map(f => shellQuote(f.path)).join(' ')}`;
 }
 
 export interface ForeignGeneratedClaudeMdDeps {
@@ -197,6 +201,7 @@ export async function resolveForeignGeneratedClaudeMds(
 
   if (!deps.isInteractive) {
     log('error', formatForeignGeneratedClaudeMdError(scan.found, deps.runningPid));
+    log('error', `  ${foreignGeneratedClaudeMdRemoveCommand(scan.found)}`, { command: true });
     deps.exit(1);
   }
 

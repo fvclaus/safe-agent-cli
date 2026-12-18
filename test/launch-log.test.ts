@@ -2,10 +2,15 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import chalk from 'chalk';
 import {
+  copyFixCommandsToClipboard,
+  ErrorWithFixCommands,
+  fixCommandsLogged,
   launchLogEntries,
   log,
+  logFatal,
   plainLines,
   resetLaunchLog,
   serializeLaunchLog,
@@ -75,5 +80,73 @@ describe('log', () => {
       write.mockRestore();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('fix commands', () => {
+  afterEach(() => resetLaunchLog());
+
+  function quietly(body: () => void): string[] {
+    const write = spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      body();
+      return write.mock.calls.map((call) => stripVTControlCharacters(String(call[0])));
+    } finally {
+      write.mockRestore();
+    }
+  }
+
+  test('keeps the commands logged as an ERROR:, trimmed, and nothing else', () => {
+    const out = quietly(() => {
+      log('error', 'Fix with:');
+      log('error', '  git remote set-head origin --auto', { command: true });
+      log('info', '  gcloud projects add-iam-policy-binding p', { command: true });
+    });
+    expect(out).toEqual([
+      'ERROR: Fix with:\n',
+      'ERROR:   git remote set-head origin --auto\n',
+      'INFO:   gcloud projects add-iam-policy-binding p\n',
+    ]);
+    expect(fixCommandsLogged()).toEqual(['git remote set-head origin --auto']);
+  });
+
+  test('copies them one per line and says so', () => {
+    const copied: string[] = [];
+    const out = quietly(() => {
+      log('error', 'sudo chmod 0755 /a', { command: true });
+      log('error', 'sudo rm /b', { command: true });
+      copyFixCommandsToClipboard((text) => {
+        copied.push(text);
+        return { ok: true, tool: 'xclip' };
+      });
+    });
+    expect(copied).toEqual(['sudo chmod 0755 /a\nsudo rm /b']);
+    expect(out.at(-1)).toBe('INFO: copied the 2 commands above to the clipboard (xclip): paste them into a terminal\n');
+  });
+
+  test('says why it could not copy', () => {
+    const out = quietly(() => {
+      log('error', 'rtk init -g', { command: true });
+      copyFixCommandsToClipboard(() => ({ ok: false, reason: 'xclip exited with 1' }));
+    });
+    expect(out.at(-1)).toBe('WARNING: could not copy the command above to the clipboard: xclip exited with 1\n');
+  });
+
+  test('copies nothing without commands', () => {
+    let called = false;
+    quietly(() => copyFixCommandsToClipboard(() => {
+      called = true;
+      return { ok: true, tool: 'xclip' };
+    }));
+    expect(called).toBe(false);
+  });
+
+  test('logFatal logs an error and the commands it carries', () => {
+    const out = quietly(() => {
+      logFatal(new ErrorWithFixCommands('not initialized; run once:', ['sbx policy init balanced']));
+      logFatal('plain');
+    });
+    expect(out).toEqual(['ERROR: not initialized; run once:\n', 'ERROR:   sbx policy init balanced\n', 'ERROR: plain\n']);
+    expect(fixCommandsLogged()).toEqual(['sbx policy init balanced']);
   });
 });

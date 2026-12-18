@@ -193,7 +193,8 @@ function verifyRtkInitialized(): void {
   }
   log('error', 'checkRtk is enabled but rtk is not properly initialized:');
   for (const f of failures) log('error', `  - ${f}`);
-  log('error', 'Fix with: rtk init -g   (see https://github.com/rtk-ai/rtk)');
+  log('error', 'Fix with (see https://github.com/rtk-ai/rtk):');
+  log('error', '  rtk init -g', { command: true });
   process.exit(1);
 }
 

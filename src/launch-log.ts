@@ -3,6 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
+import { type ClipboardResult, copyToClipboard } from './clipboard.js';
 
 // Every status line the launcher prints before Claude Code starts goes through
 // `log`, which starts each line with its level's label. It writes to stderr
@@ -52,8 +53,16 @@ const LABEL_COLORS: Readonly<Record<LaunchLogLevel, (text: string) => string>> =
   skip: chalk.bold.gray,
 };
 
+export interface LogOptions {
+  /**
+   * Every line of `msg` is a shell command for the user to run. Commands logged as an `ERROR:` are copied to
+   * the clipboard when the process exits with a nonzero code, i.e. when they are the fix for an aborted launch.
+   */
+  command?: boolean;
+}
+
 /** Writes one status line, or several: every line of `msg` gets the level's label, blank lines are dropped. */
-export type Log = (level: LaunchLogLevel, msg: string) => void;
+export type Log = (level: LaunchLogLevel, msg: string, options?: LogOptions) => void;
 
 /** The non-blank lines of `msg`, trimmed at the end. */
 function messageLines(msg: string): string[] {
@@ -69,13 +78,56 @@ export function plainLines(level: LaunchLogLevel, msg: string): string[] {
 }
 
 const entries: LaunchLogEntry[] = [];
+const fixCommands: string[] = [];
+let copyOnExitArmed = false;
 
-export const log: Log = (level, msg) => {
+export const log: Log = (level, msg, options = {}) => {
   for (const line of messageLines(msg)) {
     process.stderr.write(`${LABEL_COLORS[level](LEVEL_LABELS[level])} ${line}\n`);
   }
   entries.push(...plainLines(level, msg).map((text) => ({ level, text })));
+  if (options.command && level === 'error') {
+    fixCommands.push(...messageLines(msg).map((line) => stripVTControlCharacters(line).trim()));
+    if (!copyOnExitArmed) {
+      copyOnExitArmed = true;
+      process.once('exit', (code) => {
+        if (code !== 0) copyFixCommandsToClipboard();
+      });
+    }
+  }
 };
+
+/** The commands logged as an `ERROR:` with `command: true`, in order. */
+export function fixCommandsLogged(): readonly string[] {
+  return fixCommands;
+}
+
+/** Copies every command logged as an `ERROR:` with `command: true` to the clipboard and says so, or why not. */
+export function copyFixCommandsToClipboard(copy: (text: string) => ClipboardResult = copyToClipboard): void {
+  if (fixCommands.length === 0) return;
+  const what = fixCommands.length === 1 ? 'the command above' : `the ${fixCommands.length} commands above`;
+  const result = copy(fixCommands.join('\n'));
+  if (result.ok) {
+    log('info', `copied ${what} to the clipboard (${result.tool}): paste ${fixCommands.length === 1 ? 'it' : 'them'} into a terminal`);
+  } else {
+    log('warning', `could not copy ${what} to the clipboard: ${result.reason}`);
+  }
+}
+
+/** An error whose fix is to run `commands`; `logFatal` logs them as commands. */
+export class ErrorWithFixCommands extends Error {
+  constructor(message: string, readonly commands: readonly string[]) {
+    super(message);
+  }
+}
+
+/** Logs what made an entrypoint fail, as an `ERROR:`, followed by the commands that fix it if it carries any. */
+export function logFatal(e: unknown): void {
+  log('error', e instanceof Error ? e.message : String(e));
+  if (e instanceof ErrorWithFixCommands) {
+    for (const command of e.commands) log('error', `  ${command}`, { command: true });
+  }
+}
 
 export function launchLogEntries(): readonly LaunchLogEntry[] {
   return entries;
@@ -83,6 +135,7 @@ export function launchLogEntries(): readonly LaunchLogEntry[] {
 
 export function resetLaunchLog(): void {
   entries.length = 0;
+  fixCommands.length = 0;
 }
 
 export function serializeLaunchLog(source: readonly LaunchLogEntry[] = entries): string {
