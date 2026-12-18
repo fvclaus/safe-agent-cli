@@ -282,7 +282,7 @@ async function setupGcp(): Promise<SetupResult & { configDir: string; adcFile: s
 }
 
 // ── GitHub setup (mirrors src/launcher/safe-agent-cli.tsx) ───────────────────
-async function setupGh(patName: string): Promise<SetupResult & { ghStateDir: string; githubToken: string }> {
+async function setupGh(patName: string): Promise<SetupResult & { ghConfigDir: string; githubToken: string }> {
   log(`\nLooking up GitHub PAT for ${chalk.bold(patName)}…`);
   let githubToken = '';
   try {
@@ -296,18 +296,15 @@ async function setupGh(patName: string): Promise<SetupResult & { ghStateDir: str
     process.exit(1);
   }
 
-  const ghStateDir = mkdtempSync(join(tmpdir(), 'safe-claude-code-gh-'));
-  mkdirSync(join(ghStateDir, 'config'), { recursive: true });
-  mkdirSync(join(ghStateDir, 'state', 'gh'), { recursive: true });
+  const ghConfigDir = mkdtempSync(join(tmpdir(), 'safe-claude-code-gh-'));
 
   return {
-    ghStateDir, githubToken,
+    ghConfigDir, githubToken,
     envVars: {
       GITHUB_TOKEN: githubToken,
-      GH_CONFIG_DIR: join(ghStateDir, 'config'),
-      XDG_STATE_HOME: join(ghStateDir, 'state'),
+      GH_CONFIG_DIR: ghConfigDir,
     },
-    dirs: [ghStateDir],
+    dirs: [ghConfigDir],
   };
 }
 
@@ -317,7 +314,7 @@ async function main() {
 
   let extraEnv: Record<string, string> = {};
   let configDir: string | undefined;
-  let ghStateDir: string | undefined;
+  let ghConfigDir: string | undefined;
 
   const cfg = loadSandboxConfig();
 
@@ -331,7 +328,7 @@ async function main() {
 
   if (useGh) {
     const gh = await setupGh(ghPatName || basename(cwd));
-    ghStateDir = gh.ghStateDir;
+    ghConfigDir = gh.ghConfigDir;
     extraEnv = { ...extraEnv, ...gh.envVars };
     cfg.allowWrite.push(...gh.dirs);
     cfg.allowRead.push(...gh.dirs);
@@ -339,7 +336,7 @@ async function main() {
 
   const cleanup = () => {
     if (configDir) try { rmSync(configDir, { recursive: true, force: true }); } catch { /* ignore */ }
-    if (ghStateDir) try { rmSync(ghStateDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    if (ghConfigDir) try { rmSync(ghConfigDir, { recursive: true, force: true }); } catch { /* ignore */ }
   };
   process.on('exit', cleanup);
   process.on('SIGINT',  () => { cleanup(); process.exit(130); });

@@ -187,7 +187,6 @@ export interface SafeAgentLaunchContext {
   gcpToken?: string;
   gcpConfigDir?: string;
   gcpAdcFile?: string;
-  ghStateDir?: string;
   /** Set when the adapter's `showLaunchLog` is on: the file the launch-log mod reads. */
   launchLogFile?: string;
 }
@@ -334,7 +333,6 @@ export async function runSafeAgentCli(adapter: AgentAdapter): Promise<void> {
     ...(gcp.gcpToken !== undefined ? { gcpToken: gcp.gcpToken } : {}),
     ...(gcp.gcpConfigDir !== undefined ? { gcpConfigDir: gcp.gcpConfigDir } : {}),
     ...(gcp.gcpAdcFile !== undefined ? { gcpAdcFile: gcp.gcpAdcFile } : {}),
-    ...(github.ghStateDir !== undefined ? { ghStateDir: github.ghStateDir } : {}),
   };
 
   const launchLogDirs: string[] = [];

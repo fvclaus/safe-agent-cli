@@ -4,7 +4,7 @@ import { flag, option } from '@optique/core/primitives';
 import { string } from '@optique/core/valueparser';
 import { $ } from 'zx';
 import chalk from 'chalk';
-import { mkdtempSync, mkdirSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, basename } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -58,7 +58,6 @@ export interface GithubSetupResult {
   cleanupDirs: string[];
   systemInstructionParts: string[];
   githubToken?: string;
-  ghStateDir?: string;
 }
 
 interface GithubSetupOptions {
@@ -165,27 +164,25 @@ export async function setupGithubIntegration({
     process.exit(1);
   }
 
-  const ghStateDir = mkdtempSync(join(tmpdir(), 'safe-agent-cli-gh-'));
-  mkdirSync(join(ghStateDir, 'config'), { recursive: true });
-  mkdirSync(join(ghStateDir, 'state', 'gh'), { recursive: true });
+  // gh gets an empty config folder of its own, so the host's gh login and
+  // config stay out of the session and gh authenticates with GITHUB_TOKEN.
+  const ghConfigDir = mkdtempSync(join(tmpdir(), 'safe-agent-cli-gh-'));
 
   return {
     credentialEnv: {
       GITHUB_TOKEN: githubToken,
-      GH_CONFIG_DIR: join(ghStateDir, 'config'),
-      XDG_STATE_HOME: join(ghStateDir, 'state'),
+      GH_CONFIG_DIR: ghConfigDir,
     },
-    writableDirs: [ghStateDir],
-    cleanupDirs: [ghStateDir],
+    writableDirs: [ghConfigDir],
+    cleanupDirs: [ghConfigDir],
     systemInstructionParts: ghPermissionInfo
       ? [
           `GitHub credentials are available via environment variables. ` +
           `The environment variable GITHUB_TOKEN is set to a GitHub PAT, and the gh CLI is ready to use ` +
-          `(its config and state directories are pointed at a temporary location via the environment variables GH_CONFIG_DIR and XDG_STATE_HOME). ` +
+          `(its config directory is pointed at a temporary location via the environment variable GH_CONFIG_DIR). ` +
           ghPermissionInfo,
         ]
       : [],
     githubToken,
-    ghStateDir,
   };
 }
