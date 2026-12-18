@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import type { Log } from './launch-log.js';
+import { shellQuote } from './shell-quote.js';
 
 // Claude Code runs the first `bwrap` on PATH that only root can change: the file
 // and every folder up to `/` must be owned by root and writable by nobody else
@@ -44,10 +45,6 @@ export function inspectPath(path: string): PathInfo | undefined {
 export function bwrapStubDir(shimRealPath: string, root: string = BWRAP_STUB_ROOT): string {
   const checkout = dirname(dirname(dirname(shimRealPath)));
   return join(root, checkout.replace(/^\/+/, '').replace(/[^A-Za-z0-9._-]+/g, '-'));
-}
-
-function shellQuote(s: string): string {
-  return `'${s.replaceAll("'", `'\\''`)}'`;
 }
 
 /** The stub's exact content: a script that execs the shim with the same arguments. */

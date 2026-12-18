@@ -9,6 +9,7 @@ import {
 } from './generated-claude-md-prompt.js';
 import { runningSessionPid } from './session-lock.js';
 import type { Log } from './launch-log.js';
+import { shellQuote } from './shell-quote.js';
 
 // Claude Code loads CLAUDE.local.md from the working directory and every
 // directory above it at launch, and from subdirectories once the agent touches
@@ -132,10 +133,6 @@ export function findForeignGeneratedClaudeMds(cwd: string): ForeignGeneratedClau
     .map(path => ({ path, location: 'subfolder' as const }));
 
   return { found: [...parents, ...subfolders], findErrors: errors };
-}
-
-function shellQuote(path: string): string {
-  return `'${path.replaceAll("'", `'\\''`)}'`;
 }
 
 export function formatForeignGeneratedClaudeMdError(

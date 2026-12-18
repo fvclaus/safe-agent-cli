@@ -11,9 +11,8 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 // A relative target is resolved against the directory holding the symlink
 // first, then handled like an absolute one. That works because sbx mounts the
 // project at its host path and the target is copied to its host path, so the
-// relative hops land on the copy. In `--clone` mode the agent works in a
-// private clone at a path of sbx's choosing, so such a link can still dangle
-// there — see the sbx section in CLAUDE.md.
+// relative hops land on the copy. sbx's `--clone` mode mounts the clone at the
+// project's host path too.
 //
 // Cost control: named directories (node_modules, .git, ...) are skipped
 // outright by default (extendable via sbxSymlinkScanExcludeDirs), and if

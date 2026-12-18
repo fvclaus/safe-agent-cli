@@ -78,7 +78,7 @@ describe('resolveSymlinkCopyPlan', () => {
     withFixture(async (f) => {
       let calls = 0;
       const result = await plan(f, async (cs) => { calls++; return cs.map(() => true); });
-      expect(result).toEqual({ copies: [], copyArgs: [], declined: [], warnings: [], errors: [] });
+      expect(result).toEqual({ copies: [], declined: [], warnings: [], errors: [] });
       expect(calls).toBe(0);
     }));
 
@@ -88,7 +88,6 @@ describe('resolveSymlinkCopyPlan', () => {
       symlinkSync(target, join(f.root, '.env'));
       const result = await plan(f, approveAll);
       expect(result.copies).toEqual([{ source: join(f.root, '.env'), target }]);
-      expect(result.copyArgs).toEqual(['--copy', target]);
       expect(result.errors).toEqual([]);
       expect(loadSymlinkApprovals(f.approvalsPath).store.data).toEqual({ [f.root]: { [join(f.root, '.env')]: target } });
     }));
@@ -98,7 +97,7 @@ describe('resolveSymlinkCopyPlan', () => {
       const target = file(f.outside, 'env');
       symlinkSync(target, join(f.root, '.env'));
       const result = await plan(f, async (cs) => cs.map(() => false));
-      expect(result.copyArgs).toEqual([]);
+      expect(result.copies).toEqual([]);
       expect(result.declined).toEqual([{ source: join(f.root, '.env'), target }]);
       expect(loadSymlinkApprovals(f.approvalsPath).store.data).toEqual({});
     }));
@@ -112,7 +111,7 @@ describe('resolveSymlinkCopyPlan', () => {
       await plan(f, select);
       const second = await plan(f, select);
       expect(calls).toBe(1);
-      expect(second.copyArgs).toEqual(['--copy', target]);
+      expect(second.copies).toEqual([{ source: join(f.root, '.env'), target }]);
     }));
 
   test('the checklist gets every pending candidate at once; only checked ones are copied', () =>
@@ -127,7 +126,7 @@ describe('resolveSymlinkCopyPlan', () => {
         return cs.map((c) => c.source.endsWith('key'));
       });
       expect(seen).toEqual([[join(f.root, '.env'), join(f.root, 'key')]]);
-      expect(result.copyArgs).toEqual(['--copy', key]);
+      expect(result.copies).toEqual([{ source: join(f.root, 'key'), target: key }]);
       expect(result.declined).toEqual([{ source: join(f.root, '.env'), target: env }]);
     }));
 
@@ -138,7 +137,7 @@ describe('resolveSymlinkCopyPlan', () => {
       const result = await plan(f, async (cs) => { calls++; return cs.map(() => true); });
       expect(calls).toBe(0);
       expect(result.errors).toEqual([`${join(f.root, 'data')} -> ${f.outside}: target is a folder; only files can be copied into the sandbox`]);
-      expect(result.copyArgs).toEqual([]);
+      expect(result.copies).toEqual([]);
     }));
 
   test('a target outside the home folder stops the launch before anything is asked', () =>
@@ -162,7 +161,7 @@ describe('resolveSymlinkCopyPlan', () => {
       symlinkSync(file(f.outside, 'env'), join(f.root, '.env'));
       const result = await plan(f, async () => null);
       expect(result.errors).toEqual(['symlink approval aborted (Ctrl+C)']);
-      expect(result.copyArgs).toEqual([]);
+      expect(result.copies).toEqual([]);
       expect(loadSymlinkApprovals(f.approvalsPath).store.data).toEqual({});
     }));
 });

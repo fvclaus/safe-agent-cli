@@ -1,4 +1,5 @@
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { expandHome, formatGenerateSummary, generateClaudeLocalMd } from '../claude-fragments.js';
 import { claudeSettingsPaths, verifyClaudeSettingsOrExit } from '../claude-settings-validation.js';
 import { ensureClaudeSandboxSetting } from '../claude-sandbox-setting.js';
@@ -8,10 +9,17 @@ import { resolveForeignGeneratedClaudeMds } from '../generated-claude-md-check.j
 import { gitDir, gitRepoDetectedMessage } from '../git-remote.js';
 import { LAUNCH_LOG_PLUGIN_NAME, log } from '../launch-log.js';
 import { loadUserSettings, type UserSettings } from '../user-settings.js';
+import {
+  cloneLocalFiles,
+  gitTrackedPaths,
+  notIgnoredPaths,
+  symlinkCopyPath,
+  uncommittedPaths,
+} from './clone-mode.js';
 import { isGithubConfiguredGlobally } from './github-secret.js';
 import { sbxProjectRoot } from './project-root.js';
 import { checkSkillStore } from './skill-store-drift.js';
-import { resolveSymlinkCopyPlan } from './symlink-copies.js';
+import { resolveSymlinkCopyPlan, uncopyableReason } from './symlink-copies.js';
 import type { SymlinkCandidate } from './symlink-scan.js';
 
 // The host-side preparation shared by both sbx entrypoints
@@ -23,13 +31,18 @@ export interface HostStepsResult {
   github: boolean;
   /** Approved project symlinks whose targets are copied into the sandbox, to the identical absolute path. */
   copies: SymlinkCandidate[];
-  /** `--copy <target>` per approved symlink, for a generic script. */
-  copyArgs: string[];
+  /**
+   * The host files a generic script copies to the identical path in the sandbox, one `--copy` each: approved
+   * symlink targets and, with `clone`, untracked approved symlinks themselves and the launch folder's local files.
+   */
+  copyPaths: string[];
   userSettings: UserSettings;
 }
 
 export interface HostStepsOptions {
   skipSettingsSchema: boolean;
+  /** The generic script creates the sandbox with `--clone` — see clone-mode.ts. */
+  clone?: boolean;
   /** Runs after the check for generated CLAUDE.local.md files of other folders, before anything else. */
   afterGeneratedClaudeMdCheck?: () => void;
 }
@@ -52,6 +65,10 @@ export async function runHostSteps(options: HostStepsOptions): Promise<HostSteps
     );
     process.exit(1);
   }
+  if (options.clone && detectedGitDir === undefined) {
+    log('error', '--clone needs a git repository: sbx clones the repository the launch folder belongs to.');
+    process.exit(1);
+  }
 
   ensureClaudeSandboxSetting(false, log);
   await ensureDefaultEffortLevel(log);
@@ -62,8 +79,9 @@ export async function runHostSteps(options: HostStepsOptions): Promise<HostSteps
   // -> a real secrets file under $HOME) dangle inside sbx, since only the
   // project dir is mounted in. Approved targets are copied in — see
   // symlink-copies.ts.
+  const projectRoot = sbxProjectRoot();
   const symlinkPlan = await resolveSymlinkCopyPlan({
-    projectRoot: sbxProjectRoot(),
+    projectRoot,
     ...(userSettings.sbxSymlinkScanExcludeDirs !== undefined && {
       excludeDirs: userSettings.sbxSymlinkScanExcludeDirs,
     }),
@@ -81,10 +99,13 @@ export async function runHostSteps(options: HostStepsOptions): Promise<HostSteps
   for (const declined of symlinkPlan.declined) {
     log('skip', `not exposing ${declined.source} -> ${declined.target} (declined)`);
   }
+  const tracked = options.clone ? gitTrackedPaths(projectRoot) : undefined;
+  const symlinkCopyPaths = symlinkPlan.copies.map((c) => symlinkCopyPath(c, tracked));
+  exitOnUncopyable(symlinkCopyPaths);
   if (symlinkPlan.copies.length > 0) {
     log(
       'ok', `copying ${symlinkPlan.copies.length} symlink target file(s) into the sandbox ` +
-        `(one-way, refreshed every launch): ${symlinkPlan.copies.map((c) => c.target).join(', ')}`,
+        `(one-way, refreshed every launch): ${symlinkCopyPaths.join(', ')}`,
     );
   }
 
@@ -96,9 +117,14 @@ export async function runHostSteps(options: HostStepsOptions): Promise<HostSteps
       dir,
       process.cwd(),
       { isolation: 'sbx', github, githubMasked: false, gcp: false, rtk: false },
-      symlinkPlan.copies.map((c) => c.target),
+      symlinkCopyPaths,
     );
     log('ok', `generated CLAUDE.local.md from ${formatGenerateSummary(result, dir)}`);
+  }
+
+  const copyPaths = [...symlinkCopyPaths];
+  if (options.clone) {
+    copyPaths.push(...prepareCloneLocalFiles(projectRoot));
   }
 
   // Skills reach the sandbox through sbx's own skill store; this only checks
@@ -108,5 +134,42 @@ export async function runHostSteps(options: HostStepsOptions): Promise<HostSteps
   for (const w of store.warnings) log('warning', w);
   if (store.warnings.length === 0) log('ok', 'sbx skill store matches ~/.claude/skills');
 
-  return { github, copies: symlinkPlan.copies, copyArgs: symlinkPlan.copyArgs, userSettings };
+  return { github, copies: symlinkPlan.copies, copyPaths, userSettings };
+}
+
+/** Stops the launch when a file to copy is one `--copy` cannot take. */
+function exitOnUncopyable(paths: string[]): void {
+  const home = homedir();
+  const errors = paths.flatMap((p) => {
+    const reason = uncopyableReason(p, home);
+    return reason === undefined ? [] : [`${p}: ${reason}`];
+  });
+  if (errors.length === 0) return;
+  for (const error of errors) log('error', error);
+  process.exit(1);
+}
+
+/**
+ * Clone mode: the launch folder's local files to copy into the clone, after warning about what the clone lacks
+ * or could pick up — see clone-mode.ts.
+ */
+function prepareCloneLocalFiles(projectRoot: string): string[] {
+  const localFiles = cloneLocalFiles(process.cwd());
+  exitOnUncopyable(localFiles);
+  if (localFiles.length > 0) {
+    log('ok', `--clone: copying ${localFiles.join(', ')} into the clone (one-way, refreshed every launch)`);
+  }
+  for (const path of notIgnoredPaths(projectRoot, localFiles)) {
+    log('warning', `--clone: ${path} is not ignored by git; the agent could commit the copy in the clone`);
+  }
+  const local = new Set(localFiles);
+  const uncommitted = uncommittedPaths(projectRoot).filter((p) => !local.has(join(projectRoot, p)));
+  if (uncommitted.length > 0) {
+    log(
+      'warning',
+      `--clone: the clone holds only the last commit; ${uncommitted.length} uncommitted change(s) in ` +
+        `${projectRoot} stay on the host:\n${uncommitted.join('\n')}`,
+    );
+  }
+  return localFiles;
 }

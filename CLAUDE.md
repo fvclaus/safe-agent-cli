@@ -83,10 +83,11 @@ safety denies).
 Separate from `safe-claude-code`'s bwrap-based (`proxy`) isolation. `sbx-claude-code-generic` prepares the
 project on the host and then runs a user-supplied sandbox script (e.g. `claude-generic.sh`, passed via
 `--generic-script`, no default) once: the launch command the caller passes after `--` (e.g. `-- run`),
-verbatim, followed by one `--copy <abs path>` per approved symlink target. Nothing else is asked of the script:
-it creates and names the sandbox, copies those files to the identical path inside it, and runs Claude Code.
-There is no default launch command, and every switch after it (including `--clone`) is the script's business.
-See `src/commands/sbx-claude-code-generic.ts` and `src/sbx/`.
+verbatim, followed by `--clone` (see "Clone mode" below) and one `--copy <abs path>` per file to copy. Nothing
+else is asked of the script: it creates and names the sandbox (in sbx's clone mode with `--clone`), copies those
+files' content (following symlinks) to the identical path inside it, and runs Claude Code. There is no default
+launch command, and every switch after it is the script's business. See `src/commands/sbx-claude-code-generic.ts`
+and `src/sbx/`.
 
 The steps before the hand-over (`src/sbx/host-steps.ts`, shared with `sbx-claude-code`) need no sandbox,
 sandbox name or image, in this order: the check for
@@ -105,8 +106,7 @@ entry (`src/sbx/project-root.ts`), so a symlink in it whose target lives outside
 secrets file under `$HOME`) would dangle. The project is scanned for such links. A relative target is first
 resolved against the directory holding the symlink: one that stays inside the project needs nothing, one that
 leaves it is handled like an absolute target. That relies on sbx mounting the project at its host path, which
-does not hold in `--clone` mode (the agent works in a private clone at a path of sbx's choosing), where such a
-link can still dangle — a known limitation. A target that does not exist on the host, is a folder, is not a
+holds in clone mode too. A target that does not exist on the host, is a folder, is not a
 regular file or does not lie inside the home folder stops the launch with an `ERROR:` before anything is
 asked: `--copy` copies only such files. All not-yet-approved (project, source, target) triples are shown
 together in one keyboard checklist (`src/sbx/symlink-approval-prompt.tsx`), all unchecked at first; unchecked
@@ -117,6 +117,16 @@ redone every launch by the script) and is listed in CLAUDE.local.md. See `src/sb
 `src/sbx/symlink-approvals.ts`, `src/sbx/symlink-copies.ts`. Default excludes (`node_modules`, `.git`, `dist`,
 `build`, `.next`, `target`, `vendor`) extend via `sbxSymlinkScanExcludeDirs` in
 `~/.config/safe-agent-cli/settings.json`.
+
+Clone mode (`sbx-claude-code-generic --clone`, `src/sbx/clone-mode.ts`): sbx clones the repository onto the
+sandbox's own volume, mounted at the project's host path, and mounts the host checkout read-only at
+`/run/sandbox/source`. The clone holds the committed `HEAD` only, so in clone mode the host steps also stop
+outside a git repository, copy the launch folder's `CLAUDE.local.md` and `.claude/settings.local.json` in (host
+wins: changes made to them in the sandbox are overwritten on the next launch), and pass an approved symlink that
+git does not track as `--copy <symlink path>` (it is not in the clone; a tracked one keeps `--copy <target>`,
+since copying its own path would turn it into a regular file there). Uncommitted host changes and copied files
+git does not ignore are a `WARNING:`. The agent's commits come back through the `sandbox-<name>` remote on the
+host. `sbx-claude-code` does not take `--clone`.
 
 Skills reach the sandbox through sbx's own machine-wide skill store (filled by `sbx skills import`, shared by
 every sandbox), never through a copy by this tool. Each launch compares the store (path from `sbx skills ls

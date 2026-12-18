@@ -189,9 +189,9 @@ function renderSymlinkCopyNotice(paths: string[]): string {
   return [
     '## Files copied into this sandbox',
     '',
-    'These paths are outside the project dir on the host, referenced by a project ' +
-      'symlink, and were copied in at launch. Edits made here are NOT synced back ' +
-      'to the host, and are overwritten with fresh host content on the next launch:',
+    'These files hold what a project symlink points at on the host, and were ' +
+      'copied in at launch. Edits made here are NOT synced back to the host, and ' +
+      'are overwritten with fresh host content on the next launch:',
     '',
     ...paths.map((p) => `- ${p}`),
   ].join('\n');

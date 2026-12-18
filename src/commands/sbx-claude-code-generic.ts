@@ -3,16 +3,18 @@ import { log } from '../launch-log.js';
 import { SKIP_SETTINGS_SCHEMA_FLAG } from '../claude-settings-validation.js';
 import { genericScriptArgs, requireGenericScript, runGenericScript } from '../sbx/generic-script.js';
 import { runHostSteps } from '../sbx/host-steps.js';
+import { shellJoin } from '../shell-quote.js';
 
-interface Args {
+export interface Args {
   genericScript?: string;
   skipSettingsSchema: boolean;
+  clone: boolean;
   /** Everything after `--`: the launch command handed to the generic script verbatim. */
   launchCommand: string[];
 }
 
-function parseArgs(argv: string[]): Args {
-  const args: Args = { skipSettingsSchema: false, launchCommand: [] };
+export function parseArgs(argv: string[]): Args {
+  const args: Args = { skipSettingsSchema: false, clone: false, launchCommand: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     // Everything past the first `--` belongs to the generic script, not us —
@@ -28,6 +30,8 @@ function parseArgs(argv: string[]): Args {
       args.genericScript = a.slice('--generic-script='.length);
     } else if (a === SKIP_SETTINGS_SCHEMA_FLAG) {
       args.skipSettingsSchema = true;
+    } else if (a === '--clone') {
+      args.clone = true;
     } else if (a === '--help' || a === '-h') {
       printHelp();
       process.exit(0);
@@ -44,7 +48,7 @@ function parseArgs(argv: string[]): Args {
 }
 
 function printHelp(): void {
-  process.stdout.write(`Usage: sbx-claude-code-generic --generic-script <path> [--skip-settings-schema] -- <command...>
+  process.stdout.write(`Usage: sbx-claude-code-generic --generic-script <path> [--clone] [--skip-settings-schema] -- <command...>
 
 Prepares the project on the host, then hands over to a user-supplied script
 that creates the sbx (Docker Sandboxes) sandbox and runs Claude Code in it.
@@ -55,15 +59,27 @@ Required:
                              it's run directly (not via bash), so its own
                              shebang picks the interpreter (bash, bun, ...).
                              Must accept '--copy <absolute path>' (copy that
-                             host file to the same path in the sandbox).
+                             host file's content, following symlinks, to the
+                             same path in the sandbox) and '--clone' (create
+                             the sandbox in sbx's clone mode).
                              No default — must be passed explicitly.
 
   -- <command...>           Everything after '--' is passed to the generic
-                             script verbatim, followed by one
-                             '--copy <path>' per approved symlink target —
-                             with claude-generic.sh typically '-- run'.
+                             script verbatim, followed by '--clone' (with
+                             --clone) and one '--copy <path>' per file to
+                             copy — with claude-generic.sh typically '-- run'.
 
 Optional:
+  --clone                   The agent works on sbx's private clone of the
+                             repository (committed HEAD only, at the project's
+                             host path) instead of the host folder. The launch
+                             folder's CLAUDE.local.md and
+                             .claude/settings.local.json and every approved
+                             symlink git does not track are copied in as well;
+                             uncommitted host changes and copied files git
+                             does not ignore are named in a warning. The
+                             agent's commits come back through the
+                             sandbox-<name> git remote on the host.
   --skip-settings-schema    Skip validating the Claude settings files below
                              against the schemastore schema (cached for the
                              host's claude --version, fetched again when it
@@ -101,8 +117,9 @@ Example:
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   let genericScript = '';
-  const { copyArgs } = await runHostSteps({
+  const { copyPaths } = await runHostSteps({
     skipSettingsSchema: args.skipSettingsSchema,
+    clone: args.clone,
     afterGeneratedClaudeMdCheck: () => {
       genericScript = requireGenericScript(args.genericScript);
       if (args.launchCommand.length === 0) {
@@ -115,13 +132,22 @@ async function main(): Promise<void> {
     },
   });
 
-  const scriptArgs = genericScriptArgs(args.launchCommand, copyArgs);
-  log('info', `running ${genericScript} ${scriptArgs.join(' ')}`);
-  runGenericScript(genericScript, scriptArgs);
+  const scriptArgs = genericScriptArgs(args.launchCommand, args.clone, copyPaths);
+  // Logged before and again after the run: Claude Code's fullscreen renderer
+  // hides the first line while the session lasts.
+  const commandLine = shellJoin([genericScript, ...scriptArgs]);
+  log('info', `running ${commandLine}`);
+  try {
+    runGenericScript(genericScript, scriptArgs);
+  } finally {
+    log('info', `ran ${commandLine}`);
+  }
 }
 
-main().catch((e: unknown) => {
-  const msg = e instanceof Error ? e.message : String(e);
-  log('error', msg);
-  process.exit(1);
-});
+if (import.meta.main) {
+  main().catch((e: unknown) => {
+    const msg = e instanceof Error ? e.message : String(e);
+    log('error', msg);
+    process.exit(1);
+  });
+}

@@ -13,19 +13,18 @@ import { promptSymlinkChecklist, type ChecklistOutcome } from './symlink-approva
 
 // Ties the scan (symlink-scan.ts) and the approval store (symlink-approvals.ts)
 // together into the files to copy into the sandbox. Each approved target is
-// handed to the generic script as `--copy <target>`, which copies the file to
-// the identical absolute path inside the sandbox on every start, so the
-// project's existing (otherwise dangling) symlink resolves without rewriting.
+// copied to the identical absolute path inside the sandbox on every start
+// (by a generic script, as `--copy <target>`), so the project's existing
+// (otherwise dangling) symlink resolves without rewriting. In `--clone` mode
+// an untracked symlink is copied to its own path instead — see clone-mode.ts.
 //
 // `--copy` only takes regular files inside the host's home folder, so a
 // candidate whose target is a folder, lies outside the home folder or is not
 // a regular file stops the launch before anything is asked.
 
 export interface SymlinkCopyPlan {
-  /** Approved candidates, each copied into the sandbox via `copyArgs`. */
+  /** Approved candidates, each copied into the sandbox. */
   copies: SymlinkCandidate[];
-  /** Ready to append to the generic script's argv: ['--copy', '/abs/file', ...]. */
-  copyArgs: string[];
   declined: SymlinkCandidate[];
   /** From the scan: slow-subfolder notices; a malformed state file moved aside. */
   warnings: string[];
@@ -70,7 +69,6 @@ export async function resolveSymlinkCopyPlan(options: ResolveSymlinkCopyPlanOpti
 
   const result: SymlinkCopyPlan = {
     copies: [],
-    copyArgs: [],
     declined: [],
     warnings: scan.warnings,
     errors: scan.errors,
@@ -119,7 +117,6 @@ export async function resolveSymlinkCopyPlan(options: ResolveSymlinkCopyPlanOpti
   for (const candidate of scan.candidates) {
     if (approved.has(candidate)) {
       result.copies.push(candidate);
-      result.copyArgs.push('--copy', candidate.target);
     } else {
       result.declined.push(candidate);
     }

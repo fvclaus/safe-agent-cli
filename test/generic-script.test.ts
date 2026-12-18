@@ -26,13 +26,18 @@ describe('requireGenericScript', () => {
 });
 
 describe('genericScriptArgs', () => {
-  test('the launch command comes first, verbatim, followed by the --copy switches', () => {
-    expect(genericScriptArgs(['run', '--voice'], ['--copy', '/home/u/.secrets/env', '--copy', '/home/u/b c']))
+  test('the launch command comes first, verbatim, followed by one --copy per path', () => {
+    expect(genericScriptArgs(['run', '--voice'], false, ['/home/u/.secrets/env', '/home/u/b c']))
       .toEqual(['run', '--voice', '--copy', '/home/u/.secrets/env', '--copy', '/home/u/b c']);
   });
 
-  test('without approved symlinks it is the launch command alone', () => {
-    expect(genericScriptArgs(['run'], [])).toEqual(['run']);
+  test('--clone comes right after the launch command, before the --copy switches', () => {
+    expect(genericScriptArgs(['run'], true, ['/home/u/p/CLAUDE.local.md']))
+      .toEqual(['run', '--clone', '--copy', '/home/u/p/CLAUDE.local.md']);
+  });
+
+  test('without files to copy it is the launch command alone', () => {
+    expect(genericScriptArgs(['run'], false, [])).toEqual(['run']);
   });
 });
 
