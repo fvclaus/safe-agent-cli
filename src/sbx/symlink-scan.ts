@@ -5,13 +5,13 @@ import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 // project dir whose target lives outside it (e.g. `.env` -> a real secrets
 // file under $HOME, or a path injected by direnv/1Password/chezmoi) dangles
 // in the sandbox — the target simply isn't there. This module finds such
-// symlinks so sbx-claude-code-generic can have their targets copied in (see
-// symlink-copies.ts for the approval + copy-arg orchestration).
+// symlinks so their targets can be copied in (see symlink-copies.ts for the
+// approvals and the files to copy).
 //
 // A relative target is resolved against the directory holding the symlink
 // first, then handled like an absolute one. That works because sbx mounts the
 // project at its host path and the target is copied to its host path, so the
-// relative hops land on the copy. sbx's `--clone` mode mounts the clone at the
+// relative hops land on the copy. sbx's clone mode mounts the clone at the
 // project's host path too.
 //
 // Cost control: named directories (node_modules, .git, ...) are skipped

@@ -1,0 +1,195 @@
+import { join, relative, sep, isAbsolute } from 'node:path';
+import {
+  ErrorWithFixCommands,
+  LAUNCH_LOG_PLUGIN_DIR,
+  LAUNCH_LOG_PLUGIN_FILES,
+  LEVEL_LABELS,
+  serializeLaunchLog,
+  type LaunchLogEntry,
+  type LaunchLogLevel,
+  type Log,
+} from '../launch-log.js';
+import { runHostSteps } from './host-steps.js';
+import { requireOk, runCommand } from './lifecycle/sbx-cli.js';
+
+// safe-agent-cli as an extension of claude-sbx, the sandbox launcher of the
+// infrastructure repo. claude-sbx loads the module named by "extension" in
+// ~/.config/da-sbx/config.json and calls its extension points; one that throws stops the
+// launch. claude-sbx owns the sandbox (name, image, clone mode, mounts) and
+// starts Claude in the project root, so the host steps write the project
+// root's CLAUDE.local.md and .claude/settings.local.json.
+//
+// Without a terminal (a worker the orchestrator starts) every question the
+// host steps would ask stops the launch, naming the fix: launch once from a
+// terminal in that folder.
+//
+// The launch-log mod (src/launch-log-plugin) reaches the sandbox as copied
+// files at their host path and is loaded through CLAUDE_CODE_PLUGIN_DIRS in
+// the sandbox's settings; the log, everything claude-sbx and this extension
+// logged, is written right before Claude starts to the path the mod reads when
+// SAFE_AGENT_CLI_LAUNCH_LOG is not set.
+//
+// The types are claude-sbx's extension contract, copied: it publishes none
+// (its LaunchLogEntry is LauncherLogEntry here, beside this tool's own).
+
+export type ExtensionCommand = 'run' | 'clone' | 'shell';
+export type ExtensionPoint = 'prepare' | 'sandboxSetup' | 'beforeLaunch' | 'afterSession';
+
+export interface MountInfo { hostPath: string; sandboxPath: string; readOnly: boolean }
+
+export interface LauncherLogEntry {
+  level: 'info' | 'warning';
+  /** The line as printed, with its [stage/step] prefix but without the >> / !! marker and without color codes. */
+  text: string;
+}
+
+export interface ExtensionContext {
+  command: ExtensionCommand;
+  cwd: string;
+  projectRoot: string;
+  sandboxName: string;
+  image: string;
+  cloneMode: boolean;
+  interactive: boolean; // stdin and stdout are a terminal
+  mounts: MountInfo[];
+  log: (message: string) => void; // >> [<stage>/<step>] message
+  warn: (message: string) => void; // !! [<stage>/<step>] WARNING: message (yellow)
+  step: (name: string, body: () => Promise<void>) => Promise<void>;
+}
+
+interface RunningSandbox { sandboxHome: string }
+
+export type PrepareContext = ExtensionContext;
+export interface PrepareResult { copyFiles?: string[] }
+
+export interface SandboxSetupContext extends ExtensionContext, RunningSandbox { sandboxProjectRoot: string }
+export interface SandboxSetupResult { settings?: Record<string, unknown> }
+
+export interface BeforeLaunchContext extends ExtensionContext, RunningSandbox { launchLog: LauncherLogEntry[] }
+export interface AfterSessionContext extends ExtensionContext, RunningSandbox { exitCode: number }
+
+export interface Extension {
+  prepare?: (ctx: PrepareContext) => Promise<PrepareResult | undefined>;
+  sandboxSetup?: (ctx: SandboxSetupContext) => Promise<SandboxSetupResult | undefined>;
+  beforeLaunch?: (ctx: BeforeLaunchContext) => Promise<void>;
+  afterSession?: (ctx: AfterSessionContext) => Promise<void>;
+}
+
+/** Where the mod looks for the log when SAFE_AGENT_CLI_LAUNCH_LOG is not set, relative to the sandbox's home. */
+const SANDBOX_LAUNCH_LOG_DIR = '.claude/safe-agent-cli';
+const SANDBOX_LAUNCH_LOG_FILE = 'launch-log.json';
+
+/**
+ * A `Log` writing through claude-sbx's log: a warning through `warn`, every other level through `log` with its
+ * label (`OK: …`), so the terminal and the launch log keep it.
+ */
+export function extensionLog(ctx: Pick<ExtensionContext, 'log' | 'warn'>): Log {
+  return (level, msg) => {
+    for (const line of msg.split('\n')) {
+      if (line.trim() === '') continue;
+      if (level === 'warning') ctx.warn(line);
+      else if (level === 'info') ctx.log(line);
+      else ctx.log(`${LEVEL_LABELS[level]} ${line}`);
+    }
+  };
+}
+
+const LABELED = /^(\[[^\]]*\]) (OK|INFO|WARNING|ERROR|SKIP): (.*)$/s;
+
+const LEVEL_BY_LABEL: Readonly<Record<string, LaunchLogLevel>> = {
+  OK: 'ok',
+  INFO: 'info',
+  WARNING: 'warning',
+  ERROR: 'error',
+  SKIP: 'skip',
+};
+
+/** claude-sbx's log line as a launch-log entry: the label moves in front of the `[stage/step]` prefix. */
+export function launchLogEntry(line: LauncherLogEntry): LaunchLogEntry {
+  const match = LABELED.exec(line.text);
+  if (match !== null) {
+    const [, prefix, label, rest] = match as unknown as [string, string, string, string];
+    const level = LEVEL_BY_LABEL[label] ?? 'info';
+    return { level, text: `${LEVEL_LABELS[level]} ${prefix} ${rest}` };
+  }
+  const level = line.level === 'warning' ? 'warning' : 'info';
+  return { level, text: `${LEVEL_LABELS[level]} ${line.text}` };
+}
+
+function isInside(path: string, dir: string): boolean {
+  const rel = relative(dir, path);
+  return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel));
+}
+
+/** The mod's files, at their host paths. */
+export function launchLogPluginFiles(): string[] {
+  return LAUNCH_LOG_PLUGIN_FILES.map((file) => join(LAUNCH_LOG_PLUGIN_DIR, file));
+}
+
+/**
+ * The files claude-sbx must copy in: claude-sbx refuses a file inside a mounted folder. One mounted at its host
+ * path is already where it is needed and is left out; one mounted elsewhere would be missing at its host path
+ * and stops the launch. In clone mode the project's mount is the read-only source, and files inside the project
+ * go into the clone.
+ */
+export function filesToCopy(
+  files: string[],
+  ctx: Pick<ExtensionContext, 'mounts' | 'projectRoot' | 'cloneMode'>,
+  log: Log,
+): string[] {
+  const mounts = ctx.cloneMode
+    ? ctx.mounts.filter((m) => m.hostPath !== ctx.projectRoot)
+    : [...ctx.mounts, { hostPath: ctx.projectRoot, sandboxPath: ctx.projectRoot, readOnly: false }];
+  const misplaced: string[] = [];
+  const copies = files.filter((file) => {
+    const mount = mounts.find((m) => isInside(file, m.hostPath));
+    if (mount === undefined) return true;
+    if (mount.sandboxPath === mount.hostPath) {
+      log('skip', `not copying ${file}: the sandbox mounts ${mount.hostPath} at the same path`);
+    } else {
+      misplaced.push(`${file}: the sandbox mounts ${mount.hostPath} at ${mount.sandboxPath}, so the file is missing at its host path there`);
+    }
+    return false;
+  });
+  if (misplaced.length > 0) throw new Error(misplaced.join('\n'));
+  return [...new Set(copies)];
+}
+
+/** claude-sbx shows only an error's message: a fix command goes into it, one indented line each. */
+export function withFixCommandsInMessage(e: unknown): unknown {
+  if (!(e instanceof ErrorWithFixCommands)) return e;
+  return new Error([e.message, ...e.commands.map((command) => `  ${command}`)].join('\n'));
+}
+
+export async function prepare(ctx: PrepareContext): Promise<PrepareResult> {
+  const log = extensionLog(ctx);
+  try {
+    const { copyPaths } = await runHostSteps({
+      skipSettingsSchema: false,
+      log,
+      projectRoot: ctx.projectRoot,
+      workDir: ctx.projectRoot,
+      interactive: ctx.interactive,
+      stopWithoutTerminal: true,
+      clone: ctx.cloneMode,
+    });
+    return { copyFiles: filesToCopy([...copyPaths, ...launchLogPluginFiles()], ctx, log) };
+  } catch (e) {
+    throw withFixCommandsInMessage(e);
+  }
+}
+
+export async function sandboxSetup(_ctx: SandboxSetupContext): Promise<SandboxSetupResult> {
+  return { settings: { env: { CLAUDE_CODE_PLUGIN_DIRS: LAUNCH_LOG_PLUGIN_DIR } } };
+}
+
+export async function beforeLaunch(ctx: BeforeLaunchContext): Promise<void> {
+  const dir = `${ctx.sandboxHome}/${SANDBOX_LAUNCH_LOG_DIR}`;
+  requireOk(
+    await runCommand(
+      ['sbx', 'exec', '-i', ctx.sandboxName, 'sh', '-c', 'mkdir -p "$1" && cat > "$2"', 'sh', dir, `${dir}/${SANDBOX_LAUNCH_LOG_FILE}`],
+      { input: serializeLaunchLog(ctx.launchLog.map(launchLogEntry)) },
+    ),
+    'writing the launch log into the sandbox',
+  );
+}

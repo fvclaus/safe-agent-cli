@@ -14,11 +14,12 @@ import { promptSymlinkChecklist, type ChecklistOutcome } from './symlink-approva
 // Ties the scan (symlink-scan.ts) and the approval store (symlink-approvals.ts)
 // together into the files to copy into the sandbox. Each approved target is
 // copied to the identical absolute path inside the sandbox on every start
-// (by a generic script, as `--copy <target>`), so the project's existing
-// (otherwise dangling) symlink resolves without rewriting. In `--clone` mode
-// an untracked symlink is copied to its own path instead — see clone-mode.ts.
+// (by sbx-claude-code's lifecycle, or by claude-sbx from the extension's
+// copyFiles), so the project's existing (otherwise dangling) symlink resolves
+// without rewriting. In clone mode an untracked symlink is copied to its own
+// path instead — see clone-mode.ts.
 //
-// `--copy` only takes regular files inside the host's home folder, so a
+// Only regular files inside the host's home folder can be copied in, so a
 // candidate whose target is a folder, lies outside the home folder or is not
 // a regular file stops the launch before anything is asked.
 
@@ -42,6 +43,10 @@ export interface ResolveSymlinkCopyPlanOptions {
   approvalsPath?: string;
   /** Overrides the interactive checklist — for tests. Called only with not-yet-approved candidates. */
   select?: (candidates: SymlinkCandidate[]) => Promise<ChecklistOutcome>;
+  /** Whether a terminal can show the checklist; default: stdin is a TTY. */
+  interactive?: boolean;
+  /** Without a terminal, stop on not-yet-approved candidates instead of declining them for this launch. */
+  stopWithoutTerminal?: boolean;
 }
 
 /** Why `target` cannot be copied into the sandbox, or undefined when it can. */
@@ -78,7 +83,11 @@ export async function resolveSymlinkCopyPlan(options: ResolveSymlinkCopyPlanOpti
     const reason = uncopyableReason(candidate.target, home);
     if (reason !== undefined) result.errors.push(`${candidate.source} -> ${candidate.target}: ${reason}`);
   }
-  if (scan.candidates.length === 0 || result.errors.length > 0) return result;
+  if (result.errors.length > 0) {
+    result.errors.push('Fix or remove these symlink(s) before launching.');
+    return result;
+  }
+  if (scan.candidates.length === 0) return result;
 
   const loaded = loadSymlinkApprovals(options.approvalsPath ?? localStatePath());
   if (loaded.warning !== undefined) result.warnings.push(loaded.warning);
@@ -93,8 +102,15 @@ export async function resolveSymlinkCopyPlan(options: ResolveSymlinkCopyPlanOpti
     let outcome: ChecklistOutcome;
     if (options.select !== undefined) {
       outcome = await options.select(pending);
-    } else if (process.stdin.isTTY) {
+    } else if (options.interactive ?? Boolean(process.stdin.isTTY)) {
       outcome = await promptSymlinkChecklist(options.projectRoot, pending);
+    } else if (options.stopWithoutTerminal) {
+      result.errors.push(
+        `no terminal to ask about ${pending.length} project symlink(s) pointing outside ${options.projectRoot}:\n` +
+          pending.map((c) => `  ${c.source} -> ${c.target}`).join('\n') +
+          '\nRun sbx-claude-code once from a terminal in that folder to approve or decline them.',
+      );
+      return result;
     } else {
       result.warnings.push(
         `no terminal to ask about ${pending.length} project symlink(s) pointing outside the project dir; declining them for this launch`,

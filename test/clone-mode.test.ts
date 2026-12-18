@@ -10,7 +10,6 @@ import {
   symlinkCopyPath,
   uncommittedPaths,
 } from '../src/sbx/clone-mode.js';
-import { parseArgs } from '../src/commands/sbx-claude-code-generic.js';
 
 function git(root: string, ...args: string[]): void {
   const result = spawnSync(
@@ -37,20 +36,6 @@ function write(root: string, path: string, content = 'x\n'): string {
   writeFileSync(full, content, 'utf8');
   return full;
 }
-
-describe('parseArgs (sbx-claude-code-generic)', () => {
-  test('--clone is ours; everything after -- goes to the script', () => {
-    const args = parseArgs(['--generic-script', '/s.sh', '--clone', '--', 'run', '--clone']);
-    expect(args.clone).toBe(true);
-    expect(args.launchCommand).toEqual(['run', '--clone']);
-  });
-
-  test('without --clone, a --clone after -- stays in the launch command only', () => {
-    const args = parseArgs(['--generic-script', '/s.sh', '--', 'run', '--clone']);
-    expect(args.clone).toBe(false);
-    expect(args.launchCommand).toEqual(['run', '--clone']);
-  });
-});
 
 describe('cloneLocalFiles', () => {
   test('lists the launch folder\'s CLAUDE.local.md and .claude/settings.local.json that exist', () =>

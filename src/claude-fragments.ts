@@ -132,8 +132,8 @@ export type RepoOwnerResult =
   | { kind: 'unsupported-remote'; url: string };
 
 /** No remote at all is not an error — it just means no org-scoped fragment can match. A non-GitHub remote is. */
-export function detectRepoOwner(): RepoOwnerResult {
-  const url = getOriginUrl();
+export function detectRepoOwner(cwd: string = process.cwd()): RepoOwnerResult {
+  const url = getOriginUrl(cwd);
   if (!url) return { kind: 'no-remote' };
   const owner = parseGithubOwner(url);
   if (!owner) return { kind: 'unsupported-remote', url };
@@ -181,7 +181,7 @@ function renderFragment(source: 'user' | 'built-in', fragment: Fragment): string
   return renderSection(`fragment: ${source}/${basename(fragment.path)}`, fragment.body);
 }
 
-// Files the generic script copies in (`--copy`) for a project symlink whose
+// Files copied into an sbx sandbox for a project symlink whose
 // target is a host file (see sbx/symlink-copies.ts) are one-way, per-launch copies — edits made
 // inside the sandbox are silently overwritten on the next launch. This tells
 // the agent that up front rather than leaving it to discover the hard way.
@@ -238,7 +238,7 @@ export function generateClaudeLocalMd(
     throw new Error(`claudeFragmentsDir does not exist: ${fragmentsDir}`);
   }
 
-  const ownerResult = detectRepoOwner();
+  const ownerResult = detectRepoOwner(repoRoot);
   if (ownerResult.kind === 'unsupported-remote') {
     throw new Error(
       `origin remote is not a GitHub remote (${ownerResult.url}) — cannot evaluate org-scoped fragments`,
