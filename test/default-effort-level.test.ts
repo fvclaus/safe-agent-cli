@@ -17,9 +17,6 @@ import {
 } from '../src/default-effort-level-prompt.js';
 import { plainLines } from '../src/launch-log.js';
 
-class Exit extends Error {
-  constructor(readonly code: number) { super(`exit ${code}`); }
-}
 
 let home: string;
 let project: string;
@@ -58,41 +55,38 @@ function readState(): Record<string, unknown> {
 
 async function run(
   overrides: Partial<DefaultEffortLevelDeps> & { choice?: EffortLevelUpdateChoice } = {},
-): Promise<{ lines: string[]; prompted: EffortLevelUpdatePromptProps[]; exitCode: number | undefined }> {
+): Promise<{ lines: string[]; prompted: EffortLevelUpdatePromptProps[]; error: string | undefined }> {
   const lines: string[] = [];
   const prompted: EffortLevelUpdatePromptProps[] = [];
   const { choice, ...rest } = overrides;
-  let exitCode: number | undefined;
+  let error: string | undefined;
   try {
     await ensureDefaultEffortLevel((level, msg) => lines.push(plainLines(level, msg).join('\n')), {
       home,
       cwd: project,
       statePath,
       isInteractive: true,
+      stopWithoutTerminal: false,
       prompt: async props => { prompted.push(props); return choice ?? 'abort'; },
-      exit: code => { throw new Exit(code); },
       ...rest,
     });
   } catch (e) {
-    if (!(e instanceof Exit)) throw e;
-    exitCode = e.code;
+    error = e instanceof Error ? e.message : String(e);
   }
-  return { lines, prompted, exitCode };
+  return { lines, prompted, error };
 }
 
 describe('ensureDefaultEffortLevel', () => {
   test('stops the launch when ~/.claude/settings.json is missing', async () => {
-    const { lines, exitCode } = await run();
-    expect(exitCode).toBe(1);
-    expect(lines[0]).toStartWith('ERROR:');
+    const { error } = await run();
+    expect(error).toContain('does not exist');
     expect(existsSync(localPath())).toBe(false);
   });
 
   test('stops the launch when the global file has no top-level effortLevel', async () => {
     writeGlobal({ modelSettings: { 'claude-opus-5-5': { effortLevel: 'high' } } });
-    const { lines, exitCode } = await run();
-    expect(exitCode).toBe(1);
-    expect(lines[0]).toContain('has no top-level effortLevel');
+    const { error } = await run();
+    expect(error).toContain('has no top-level effortLevel');
   });
 
   test('copies the global effortLevel silently into a project without one', async () => {
@@ -198,9 +192,8 @@ describe('ensureDefaultEffortLevel', () => {
     writeGlobal({ effortLevel: 'high' });
     writeLocal({ effortLevel: 'medium' });
     const before = readFileSync(localPath(), 'utf8');
-    const { exitCode, lines } = await run({ choice: 'abort' });
-    expect(exitCode).toBe(1);
-    expect(lines.at(-1)).toStartWith('ERROR:');
+    const { error } = await run({ choice: 'abort' });
+    expect(error).toBe('aborted at the effort level question.');
     expect(readFileSync(localPath(), 'utf8')).toBe(before);
     expect(existsSync(statePath)).toBe(false);
   });
@@ -214,6 +207,25 @@ describe('ensureDefaultEffortLevel', () => {
     expect(lines).toEqual([]);
     expect(readFileSync(localPath(), 'utf8')).toBe(before);
     expect(existsSync(statePath)).toBe(false);
+  });
+
+  test('without a terminal and with stopWithoutTerminal, stops naming the differences', async () => {
+    writeGlobal({ effortLevel: 'high' });
+    writeLocal({ effortLevel: 'medium' });
+    const before = readFileSync(localPath(), 'utf8');
+    const { prompted, error } = await run({ isInteractive: false, stopWithoutTerminal: true });
+    expect(prompted).toHaveLength(0);
+    expect(error).toContain('effortLevel: "medium"');
+    expect(error).toContain('Run sbx-claude-code once from a terminal');
+    expect(readFileSync(localPath(), 'utf8')).toBe(before);
+  });
+
+  test('a declined update stays quiet without a terminal even with stopWithoutTerminal', async () => {
+    writeGlobal({ effortLevel: 'high' });
+    writeLocal({ effortLevel: 'medium' });
+    await run({ choice: 'keep' });
+    const { error } = await run({ isInteractive: false, stopWithoutTerminal: true });
+    expect(error).toBeUndefined();
   });
 });
 

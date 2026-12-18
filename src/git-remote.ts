@@ -1,11 +1,11 @@
 import { spawnSync } from 'node:child_process';
 
 /**
- * The absolute `.git` location governing the current working directory, or undefined outside a git repository.
- * Git searches every parent directory (and honours `GIT_DIR`), so this can point well above the cwd.
+ * The absolute `.git` location governing `cwd`, or undefined outside a git repository.
+ * Git searches every parent directory (and honours `GIT_DIR`), so this can point well above `cwd`.
  */
-export function gitDir(): string | undefined {
-  const result = spawnSync('git', ['rev-parse', '--absolute-git-dir'], { encoding: 'utf8' });
+export function gitDir(cwd: string = process.cwd()): string | undefined {
+  const result = spawnSync('git', ['rev-parse', '--absolute-git-dir'], { cwd, encoding: 'utf8' });
   if (result.status !== 0) return undefined;
   const dir = result.stdout.trim();
   return dir.length > 0 ? dir : undefined;
@@ -26,9 +26,9 @@ export function missingMandatoryGithub(githubEnabled: boolean, gitRepo: boolean)
   return gitRepo && !githubEnabled;
 }
 
-/** The `origin` remote URL of the repo rooted at the current working directory, or undefined if there is none. */
-export function getOriginUrl(): string | undefined {
-  const result = spawnSync('git', ['remote', 'get-url', 'origin'], { encoding: 'utf8' });
+/** The `origin` remote URL of the repo `cwd` belongs to, or undefined if there is none. */
+export function getOriginUrl(cwd: string = process.cwd()): string | undefined {
+  const result = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd, encoding: 'utf8' });
   if (result.status !== 0) return undefined;
   const url = result.stdout.trim();
   return url.length > 0 ? url : undefined;

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LAUNCH_LOG_ENV, LAUNCH_LOG_PLUGIN_DIR, writeLaunchLogFile } from '../../launch-log.js';
+import { LAUNCH_LOG_ENV, LAUNCH_LOG_PLUGIN_DIR, LAUNCH_LOG_PLUGIN_FILES, writeLaunchLogFile } from '../../launch-log.js';
 import { sandboxHome } from './sandbox-home.js';
 import { requireOk, runCommand } from './sbx-cli.js';
 import { ok } from './stage-log.js';
@@ -10,9 +10,6 @@ import { ok } from './stage-log.js';
 // Code: its files are copied into the sandbox's home on every launch, the log
 // is pushed right before `sbx run`, and both paths reach Claude through
 // `sbx run -e`.
-
-/** The mod's files, relative to its plugin folder. */
-const PLUGIN_FILES = ['.claude-plugin/plugin.json', 'hooks/hooks.json', 'hooks/register.js', 'hooks/launch-log.js'] as const;
 
 const SANDBOX_DIR = '.claude/safe-agent-cli';
 
@@ -34,7 +31,7 @@ export async function installLaunchLogPlugin(sandboxName: string): Promise<void>
     'creating the launch-log mod folder in the sandbox',
   );
   await Promise.all(
-    PLUGIN_FILES.map(async (file) =>
+    LAUNCH_LOG_PLUGIN_FILES.map(async (file) =>
       requireOk(
         await runCommand(['sbx', 'cp', join(LAUNCH_LOG_PLUGIN_DIR, file), `${sandboxName}:${pluginDir}/${file}`]),
         `copying the launch-log mod's ${file} into the sandbox`,

@@ -1,24 +1,19 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Log } from './launch-log.js';
 
 export function claudeLocalSettingsPath(cwd: string = process.cwd()): string {
   return join(cwd, '.claude', 'settings.local.json');
 }
 
 // The project's (host-side) .claude/settings.local.json, or an empty object
-// when there is none. A file that cannot be parsed aborts the launch.
-export function readClaudeLocalSettings(
-  log: Log,
-  cwd: string = process.cwd(),
-): Record<string, unknown> {
+// when there is none. A file that cannot be parsed throws.
+export function readClaudeLocalSettings(cwd: string = process.cwd()): Record<string, unknown> {
   const settingsPath = claudeLocalSettingsPath(cwd);
   if (!existsSync(settingsPath)) return {};
   try {
     return JSON.parse(readFileSync(settingsPath, 'utf8')) as Record<string, unknown>;
   } catch (e) {
-    log('error', `Could not parse ${settingsPath}: ${e instanceof Error ? e.message : String(e)}`);
-    process.exit(1);
+    throw new Error(`Could not parse ${settingsPath}: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
@@ -27,14 +22,13 @@ export function readClaudeLocalSettings(
 // schema. Returns whether the file was written: when the result equals what is
 // already on disk the file is left alone, not rewritten (and reformatted) —
 // some projects require their settings formatted a specific way. A file that
-// cannot be parsed aborts the launch.
+// cannot be parsed throws.
 export function updateClaudeLocalSettings(
-  log: Log,
   mutate: (settings: Record<string, unknown>) => void,
   cwd: string = process.cwd(),
 ): boolean {
   const settingsPath = claudeLocalSettingsPath(cwd);
-  const settings = readClaudeLocalSettings(log, cwd);
+  const settings = readClaudeLocalSettings(cwd);
 
   const before = JSON.stringify(settings);
   settings['$schema'] = 'https://json.schemastore.org/claude-code-settings.json';

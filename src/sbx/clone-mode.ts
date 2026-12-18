@@ -3,23 +3,23 @@ import { existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { SymlinkCandidate } from './symlink-scan.js';
 
-// `--clone` (sbx-claude-code-generic only): sbx runs the agent on a private
+// Clone mode (claude-sbx's `clone` command, see da-sbx-extension.ts): sbx runs the agent on a private
 // clone of the host repository instead of bind-mounting it. The clone lives on
 // its own volume, mounted at the project's host path, and holds the committed
 // HEAD only; the host checkout is mounted read-only at /run/sandbox/source.
 // Untracked and ignored files therefore never reach the agent's folder:
-// - the launch folder's CLAUDE.local.md and .claude/settings.local.json (both
+// - the work folder's CLAUDE.local.md and .claude/settings.local.json (both
 //   usually ignored) are copied in like symlink targets;
 // - a symlink git does not track is not in the clone at all, so its content is
-//   copied to the symlink's own path, which the generic script fills by
-//   following the link. A tracked symlink is in the clone and keeps pointing at
+//   copied to the symlink's own path, which the copy fills by following
+//   the link. A tracked symlink is in the clone and keeps pointing at
 //   its target, which is copied to the target's path as in a plain launch —
 //   copying the link's own path would turn it into a regular file there, a
 //   change the agent could commit;
 // - uncommitted host changes are listed in a warning, as are copied local
 //   files git does not ignore (the agent could commit them in the clone).
 
-/** The launch folder's local files the clone lacks, those that exist. */
+/** The work folder's local files the clone lacks, those that exist. */
 export function cloneLocalFiles(launchDir: string): string[] {
   return [join(launchDir, 'CLAUDE.local.md'), join(launchDir, '.claude', 'settings.local.json')].filter((p) =>
     existsSync(p),

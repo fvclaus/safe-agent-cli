@@ -6,13 +6,13 @@ import type { Log } from './launch-log.js';
 // sandbox is the only isolation in play; false for the sbx path, where Claude
 // Code runs inside an already isolated microVM and its own sandbox would only
 // nest a second one inside it.
-export function ensureClaudeSandboxSetting(enabled: boolean, log: Log): void {
-  const written = updateClaudeLocalSettings(log, (settings) => {
+export function ensureClaudeSandboxSetting(enabled: boolean, log: Log, cwd: string = process.cwd()): void {
+  const written = updateClaudeLocalSettings((settings) => {
     const sandbox = (settings['sandbox'] ?? {}) as Record<string, unknown>;
     sandbox['enabled'] = enabled;
     settings['sandbox'] = sandbox;
-  });
+  }, cwd);
   if (written) {
-    log('ok', `sandbox.enabled set to ${enabled} in ${claudeLocalSettingsPath()}`);
+    log('ok', `sandbox.enabled set to ${enabled} in ${claudeLocalSettingsPath(cwd)}`);
   }
 }

@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { Log } from './launch-log.js';
 import type { NotifyImmediate } from './notify/hooks.js';
 import { DEFAULT_NOTIFY_TIMEOUT_SECONDS } from './notify/relay.js';
 
@@ -25,7 +24,7 @@ export interface UserSettings {
   /**
    * Extra directory names to skip (in addition to the fixed default set —
    * node_modules, .git, dist, build, .next, target, vendor) when
-   * sbx-claude-code-generic scans the project for symlinks pointing outside it.
+   * an sbx launch scans the project for symlinks pointing outside it.
    */
   sbxSymlinkScanExcludeDirs?: string[];
   /**
@@ -195,11 +194,10 @@ export function parseUserSettings(content: string): ParsedUserSettings {
 
 /**
  * Load the user settings file, or defaults when it doesn't exist. Any error
- * aborts the launch — a broken settings file must never silently degrade into
+ * throws — a broken settings file must never silently degrade into
  * "setting off".
  */
 export function loadUserSettings(
-  log: Log,
   env: NodeJS.ProcessEnv = process.env,
   home: string = homedir(),
 ): UserSettings {
@@ -208,11 +206,7 @@ export function loadUserSettings(
 
   const { settings, errors } = parseUserSettings(readFileSync(path, 'utf8'));
   if (errors.length > 0) {
-    for (const e of errors) {
-      log('error', `${path}: ${e}`);
-    }
-    log('error', 'Fix the settings file before launching.');
-    process.exit(1);
+    throw new Error([...errors.map((e) => `${path}: ${e}`), 'Fix the settings file before launching.'].join('\n'));
   }
   return settings;
 }

@@ -17,6 +17,14 @@ export const LAUNCH_LOG_ENV = 'SAFE_AGENT_CLI_LAUNCH_LOG';
 /** The mod's plugin directory, shipped in this repo. */
 export const LAUNCH_LOG_PLUGIN_DIR = fileURLToPath(new URL('./launch-log-plugin', import.meta.url));
 
+/** The mod's files, relative to LAUNCH_LOG_PLUGIN_DIR: what a sandbox needs of it. */
+export const LAUNCH_LOG_PLUGIN_FILES = [
+  '.claude-plugin/plugin.json',
+  'hooks/hooks.json',
+  'hooks/register.js',
+  'hooks/launch-log.js',
+] as const;
+
 /** The mod's plugin name, as in its plugin.json. */
 export const LAUNCH_LOG_PLUGIN_NAME = 'safe-agent-cli-launch-log';
 
