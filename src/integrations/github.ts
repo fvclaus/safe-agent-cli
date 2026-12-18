@@ -96,7 +96,7 @@ export async function setupGithubIntegration({
     if (!secretToolAvailable) {
       log('error', 'secret-tool is not installed.');
       log('error', 'Install it with:');
-      log('error', '  sudo apt install libsecret-tools');
+      log('error', '  sudo apt install libsecret-tools', { command: true });
       process.exit(1);
     }
   }
@@ -129,7 +129,7 @@ export async function setupGithubIntegration({
       log('error', `  https://github.com/settings/personal-access-tokens/new?name=${encodeURIComponent(patName)}&expires_in=365&issues=write&contents=write&pull_requests=write&actions=write&workflows=write`);
     }
     log('error', 'Then store it with:');
-    log('error', `  ${storePatHint(patName)}`);
+    log('error', `  ${storePatHint(patName)}`, { command: true });
     process.exit(1);
   }
 
@@ -141,7 +141,7 @@ export async function setupGithubIntegration({
     if (!resp.ok) {
       log('error', `GITHUB_TOKEN was rejected by GitHub (HTTP ${resp.status} ${resp.statusText}).`);
       log('error', '  The token is invalid, expired, or revoked. Create a new one and store it with:');
-      log('error', `  ${storePatHint(patName)}`);
+      log('error', `  ${storePatHint(patName)}`, { command: true });
       process.exit(1);
     }
     const scopes = resp.headers.get('x-oauth-scopes');

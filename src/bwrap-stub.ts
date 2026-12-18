@@ -255,12 +255,12 @@ export function verifyBwrapStubOrExit(
   for (const u of unreadable) log('error', `  - managed settings unreadable, may set sandbox.bwrapPath: ${u}`);
   if (stubProblems.length > 0) {
     log('error', 'Fix: install the stub as root (it execs the shim; only safe-agent-cli\'s sessions have its folder on PATH):');
-    log('error', `sudo install -d -o root -g root -m 0755 ${shellQuote(root)} ${shellQuote(stubDir)}`);
+    log('error', `sudo install -d -o root -g root -m 0755 ${shellQuote(root)} ${shellQuote(stubDir)}`, { command: true });
     const contentArgs = content.trimEnd().split('\n').map(shellQuote).join(' ');
-    log('error', `printf '%s\\n' ${contentArgs} | sudo tee ${shellQuote(stub)} >/dev/null`);
-    log('error', `sudo chmod 0755 ${shellQuote(stub)}`);
+    log('error', `printf '%s\\n' ${contentArgs} | sudo tee ${shellQuote(stub)} >/dev/null`, { command: true });
+    log('error', `sudo chmod 0755 ${shellQuote(stub)}`, { command: true });
   }
-  for (const m of managed.filter((m) => isOwnBwrapPathDropIn(m.file))) log('error', `sudo rm ${shellQuote(m.file)}`);
+  for (const m of managed.filter((m) => isOwnBwrapPathDropIn(m.file))) log('error', `sudo rm ${shellQuote(m.file)}`, { command: true });
   if (managed.some((m) => !isOwnBwrapPathDropIn(m.file))) {
     log('error', 'Remove sandbox.bwrapPath from the other managed settings listed above.');
   }

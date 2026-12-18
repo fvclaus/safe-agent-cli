@@ -60,9 +60,8 @@ export async function runHostSteps(options: HostStepsOptions): Promise<HostSteps
   log('ok', `github: ${github ? 'configured (global sbx secret)' : 'not configured'}`);
   const detectedGitDir = gitDir();
   if (detectedGitDir !== undefined && !github) {
-    log(
-      'error', `${gitRepoDetectedMessage(detectedGitDir)}; configure GitHub access with \`sbx secret set github\`.`,
-    );
+    log('error', `${gitRepoDetectedMessage(detectedGitDir)}; configure GitHub access with:`);
+    log('error', '  sbx secret set github', { command: true });
     process.exit(1);
   }
   if (options.clone && detectedGitDir === undefined) {

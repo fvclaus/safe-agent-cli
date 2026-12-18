@@ -27,6 +27,7 @@ describe('bwrap stub', () => {
   let root: string;
   let managedDir: string;
   let lines: string[];
+  let commands: string[];
   // The tests cannot create root-owned files, so ownership and mode come from
   // here: root-only by default, overridden per path.
   let overrides: Map<string, Partial<PathInfo>>;
@@ -35,7 +36,10 @@ describe('bwrap stub', () => {
     if (real === undefined) return undefined;
     return { ...real, uid: 0, mode: 0o755, ...overrides.get(p) };
   };
-  const log: Log = (level, msg) => lines.push(plainLines(level, msg).join('\n'));
+  const log: Log = (level, msg, options) => {
+    lines.push(plainLines(level, msg).join('\n'));
+    if (options?.command) commands.push(msg);
+  };
   const exit = (code: number): never => {
     throw new Exit(code);
   };
@@ -48,6 +52,7 @@ describe('bwrap stub', () => {
     root = join(tmp, 'opt', 'safe-agent-cli');
     managedDir = join(tmp, 'etc', 'claude-code');
     lines = [];
+    commands = [];
     overrides = new Map();
     removeSucceeds = true;
     isInteractive = true;
@@ -116,6 +121,10 @@ describe('bwrap stub', () => {
     const printed = spawnSync('sh', ['-c', install.slice('ERROR: '.length, -tee.length)], { encoding: 'utf8' });
     expect(printed.stdout).toBe(bwrapStubContent(shim));
     expect(out).toContain(`sudo chmod 0755 '${stub()}'`);
+    expect(commands).toHaveLength(3);
+    expect(commands[0]).toStartWith('sudo install -d ');
+    expect(commands[1]).toEndWith(tee);
+    expect(commands[2]).toBe(`sudo chmod 0755 '${stub()}'`);
   });
 
   test('stops when the stub execs something else', () => {
@@ -194,6 +203,7 @@ describe('bwrap stub', () => {
     expect(verify()).toBe(1);
     expect(removed).toEqual([dropIn]);
     expect(lines.join('\n')).toContain(`sudo rm '${dropIn}'`);
+    expect(commands).toEqual([`sudo rm '${dropIn}'`]);
   });
 
   test('without a terminal, leaves its own drop-in and prints the rm command', () => {

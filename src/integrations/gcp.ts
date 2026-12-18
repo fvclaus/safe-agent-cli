@@ -175,6 +175,7 @@ export async function setupGcpIntegration({
       'error',
       `  gcloud iam service-accounts add-iam-policy-binding ${sa} --member="user:${currentAccount}"` +
         ` --role="roles/iam.serviceAccountTokenCreator" --project="${projectId}" --account="${currentAccount}"`,
+      { command: true },
     );
     process.exit(1);
   }
