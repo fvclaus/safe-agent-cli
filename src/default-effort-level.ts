@@ -20,7 +20,8 @@ import type { Log } from './launch-log.js';
 // override the top-level one within the same file — the user is asked once
 // whether to replace it. A "no" is remembered per project together with the
 // global value it refused, so the question returns only once that value
-// changes.
+// changes. Without a terminal nothing changes, or, with `stopWithoutTerminal`
+// (headless sbx workers), the launch stops with what to resolve by hand.
 
 /** Local state key: launch folder -> the global effortLevel whose update the user declined there. */
 export const DECLINED_EFFORT_LEVEL_UPDATES_KEY = 'declinedEffortLevelUpdates';
@@ -84,8 +85,9 @@ export interface DefaultEffortLevelDeps {
   cwd: string;
   statePath: string;
   isInteractive: boolean;
+  /** Without a terminal, throw instead of leaving the project's differing settings alone. */
+  stopWithoutTerminal: boolean;
   prompt: (props: EffortLevelUpdatePromptProps) => Promise<EffortLevelUpdateChoice>;
-  exit: (code: number) => never;
 }
 
 function defaultDeps(): DefaultEffortLevelDeps {
@@ -94,22 +96,17 @@ function defaultDeps(): DefaultEffortLevelDeps {
     cwd: process.cwd(),
     statePath: localStatePath(),
     isInteractive: Boolean(process.stdin.isTTY),
+    stopWithoutTerminal: false,
     prompt: promptEffortLevelUpdate,
-    exit: code => process.exit(code),
   };
 }
 
-function readGlobalEffortLevel(
-  globalSettingsPath: string,
-  log: Log,
-  exit: (code: number) => never,
-): string {
+function readGlobalEffortLevel(globalSettingsPath: string): string {
   const fail = (reason: string): never => {
-    log(
-      'error', `${reason}. safe-agent-cli copies its top-level effortLevel into every project's ` +
+    throw new Error(
+      `${reason}. safe-agent-cli copies its top-level effortLevel into every project's ` +
         '.claude/settings.local.json as the default effort level; add one, e.g. "effortLevel": "high".',
     );
-    return exit(1);
   };
   if (!existsSync(globalSettingsPath)) return fail(`${globalSettingsPath} does not exist`);
   let settings: unknown;
@@ -144,26 +141,33 @@ export async function ensureDefaultEffortLevel(
   const deps = { ...defaultDeps(), ...overrides };
   const globalSettingsPath = join(deps.home, '.claude', 'settings.json');
   const localSettingsPath = claudeLocalSettingsPath(deps.cwd);
-  const globalEffortLevel = readGlobalEffortLevel(globalSettingsPath, log, deps.exit);
+  const globalEffortLevel = readGlobalEffortLevel(globalSettingsPath);
 
-  const localSettings = readClaudeLocalSettings(log, deps.cwd);
+  const localSettings = readClaudeLocalSettings(deps.cwd);
   const differences = effortLevelDifferences(localSettings, globalEffortLevel);
 
   if (differences.length === 0) {
     if (localSettings['effortLevel'] !== undefined) return;
-    updateClaudeLocalSettings(log, settings => applyEffortLevel(settings, globalEffortLevel), deps.cwd);
+    updateClaudeLocalSettings(settings => applyEffortLevel(settings, globalEffortLevel), deps.cwd);
     log('ok', `defaulted effortLevel to "${globalEffortLevel}" in ${localSettingsPath}`);
     return;
   }
 
   const declined = loadDeclined(deps.statePath, log);
   if (declined[deps.cwd] === globalEffortLevel) return;
-  if (!deps.isInteractive) return;
+  if (!deps.isInteractive) {
+    if (!deps.stopWithoutTerminal) return;
+    throw new Error(
+      `${localSettingsPath} sets effort levels that differ from the global effortLevel "${globalEffortLevel}" ` +
+        `(${differences.map((d) => `${d.setting}: ${JSON.stringify(d.value)}`).join(', ')}), and there is no ` +
+        'terminal to ask whether to replace them. Run sbx-claude-code once from a terminal in that folder to answer, or ' +
+        'make them agree by hand.',
+    );
+  }
 
   const choice = await deps.prompt({ globalEffortLevel, differences });
   if (choice === 'abort') {
-    log('error', 'aborted at the effort level question.');
-    return deps.exit(1);
+    throw new Error('aborted at the effort level question.');
   }
   if (choice === 'keep') {
     saveDeclined(deps.statePath, { ...declined, [deps.cwd]: globalEffortLevel }, log);
@@ -174,7 +178,7 @@ export async function ensureDefaultEffortLevel(
     return;
   }
 
-  updateClaudeLocalSettings(log, settings => applyEffortLevel(settings, globalEffortLevel), deps.cwd);
+  updateClaudeLocalSettings(settings => applyEffortLevel(settings, globalEffortLevel), deps.cwd);
   if (deps.cwd in declined) {
     const { [deps.cwd]: _, ...rest } = declined;
     saveDeclined(deps.statePath, rest, log);

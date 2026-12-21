@@ -17,7 +17,7 @@ export function ensureDefaultModel(
   if (defaultModel === undefined) return;
 
   let seeded = false;
-  updateClaudeLocalSettings(log, (settings) => {
+  updateClaudeLocalSettings((settings) => {
     if (settings['model'] !== undefined) return;
     settings['model'] = defaultModel;
     seeded = true;

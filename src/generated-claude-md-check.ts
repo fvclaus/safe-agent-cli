@@ -8,7 +8,7 @@ import {
   type ListedForeignGeneratedClaudeMd,
 } from './generated-claude-md-prompt.js';
 import { runningSessionPid } from './session-lock.js';
-import type { Log } from './launch-log.js';
+import { ErrorWithFixCommands, type Log } from './launch-log.js';
 import { shellQuote } from './shell-quote.js';
 
 // Claude Code loads CLAUDE.local.md from the working directory and every
@@ -159,38 +159,32 @@ export function foreignGeneratedClaudeMdRemoveCommand(found: readonly ForeignGen
 }
 
 export interface ForeignGeneratedClaudeMdDeps {
-  isInteractive: boolean;
+  interactive: boolean;
   prompt: (files: ListedForeignGeneratedClaudeMd[]) => Promise<ForeignGeneratedClaudeMdChoice>;
   runningPid: (dir: string) => number | undefined;
   remove: (path: string) => void;
-  exit: (code: number) => never;
 }
 
 const defaultDeps: ForeignGeneratedClaudeMdDeps = {
-  isInteractive: Boolean(process.stdin.isTTY),
+  interactive: Boolean(process.stdin.isTTY),
   prompt: promptForeignGeneratedClaudeMds,
   runningPid: runningSessionPid,
   remove: path => rmSync(path),
-  exit: code => process.exit(code),
 };
 
 /**
  * Lists every CLAUDE.local.md generated for another launch folder that is
  * visible from `cwd` and lets the user delete them all or abort the launch.
- * Without a terminal the launch stops with an `ERROR:` naming the files.
+ * Without a terminal it throws, naming the files and the `rm` command; an
+ * abort or a failed delete throws as well.
  */
 export async function resolveForeignGeneratedClaudeMds(
   cwd: string,
   log: Log,
-  deps: ForeignGeneratedClaudeMdDeps = defaultDeps,
+  overrides: Partial<ForeignGeneratedClaudeMdDeps> = {},
 ): Promise<void> {
-  let scan: ForeignGeneratedClaudeMdScan;
-  try {
-    scan = findForeignGeneratedClaudeMds(cwd);
-  } catch (e) {
-    log('error', `${e instanceof Error ? e.message : String(e)}`);
-    deps.exit(1);
-  }
+  const deps = { ...defaultDeps, ...overrides };
+  const scan = findForeignGeneratedClaudeMds(cwd);
   if (scan.findErrors.length > 0) {
     log(
       'warning', `find could not search everything below ${cwd} for ${FILE_NAME}:\n` +
@@ -199,23 +193,22 @@ export async function resolveForeignGeneratedClaudeMds(
   }
   if (scan.found.length === 0) return;
 
-  if (!deps.isInteractive) {
-    log('error', formatForeignGeneratedClaudeMdError(scan.found, deps.runningPid));
-    log('error', `  ${foreignGeneratedClaudeMdRemoveCommand(scan.found)}`, { command: true });
-    deps.exit(1);
+  if (!deps.interactive) {
+    throw new ErrorWithFixCommands(
+      formatForeignGeneratedClaudeMdError(scan.found, deps.runningPid),
+      [foreignGeneratedClaudeMdRemoveCommand(scan.found)],
+    );
   }
 
   const listed = scan.found.map(f => ({ ...f, runningPid: deps.runningPid(dirname(f.path)) }));
   if ((await deps.prompt(listed)) === 'abort') {
-    log('error', `aborted: ${FILE_NAME} generated for other folders is still in place.`);
-    deps.exit(1);
+    throw new Error(`aborted: ${FILE_NAME} generated for other folders is still in place.`);
   }
   for (const { path } of listed) {
     try {
       deps.remove(path);
     } catch (e) {
-      log('error', `could not delete ${path}: ${e instanceof Error ? e.message : String(e)}`);
-      deps.exit(1);
+      throw new Error(`could not delete ${path}: ${e instanceof Error ? e.message : String(e)}`);
     }
     log('ok', `deleted ${path}`);
   }

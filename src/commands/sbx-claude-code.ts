@@ -1,9 +1,10 @@
 #!/usr/bin/env bun
 import { SKIP_UPDATE_FLAG } from '../claude-update.js';
 import { SKIP_SETTINGS_SCHEMA_FLAG } from '../claude-settings-validation.js';
-import { logFatal } from '../launch-log.js';
+import { log, logFatal } from '../launch-log.js';
 import { hostPorts } from '../host-ports.js';
 import { runHostSteps } from '../sbx/host-steps.js';
+import { sbxProjectRoot } from '../sbx/project-root.js';
 import { launchClaude, openShell, prepareSandbox } from '../sbx/lifecycle/lifecycle.js';
 import { resolveProject } from '../sbx/lifecycle/project.js';
 import { runHub } from '../sbx/messaging/bridge.js';
@@ -53,10 +54,10 @@ current folder), creating and maintaining the sandbox itself.
                             runs at most once a day per sandbox).
   -- <claude args...>       Passed on to claude.
 
-On the host, before the sandbox: the same steps as sbx-claude-code-generic
-(generated CLAUDE.local.md check, settings validation, the GitHub check,
-sandbox.enabled: false, effortLevel/model seeding, the project symlink scan,
-CLAUDE.local.md generation, the skill store check).
+On the host, before the sandbox: the generated CLAUDE.local.md check, settings
+validation, the GitHub check, sandbox.enabled: false, effortLevel/model
+seeding, the project symlink scan, CLAUDE.local.md generation and the skill
+store check.
 
 Sandbox: claude-<project folder>-<hash>, created from the first Dockerfile of
   <project>/sbx/Dockerfile, sbxDockerfile in ~/.config/safe-agent-cli/settings.json,
@@ -95,7 +96,14 @@ async function main(): Promise<void> {
     printHelp();
     return;
   }
-  const { copies, userSettings } = await runHostSteps({ skipSettingsSchema: args.skipSettingsSchema });
+  const { copies, userSettings } = await runHostSteps({
+    skipSettingsSchema: args.skipSettingsSchema,
+    log,
+    projectRoot: sbxProjectRoot(),
+    workDir: process.cwd(),
+    interactive: Boolean(process.stdin.isTTY),
+    stopWithoutTerminal: false,
+  });
   const project = resolveProject(userSettings.sbxDockerfile);
   const prepared = await prepareSandbox({
     project,

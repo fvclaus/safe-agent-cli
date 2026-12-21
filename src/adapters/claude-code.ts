@@ -6,7 +6,7 @@ import type { AgentAdapter } from '../launcher/safe-agent-cli.js';
 import { LAUNCH_LOG_ENV, LAUNCH_LOG_PLUGIN_DIR, log } from '../launch-log.js';
 import { ensureClaudeSandboxSetting } from '../claude-sandbox-setting.js';
 import { SKIP_UPDATE_FLAG, updateClaudeCode } from '../claude-update.js';
-import { claudeSettingsPaths, SKIP_SETTINGS_SCHEMA_FLAG, verifyClaudeSettingsOrExit } from '../claude-settings-validation.js';
+import { claudeSettingsPaths, SKIP_SETTINGS_SCHEMA_FLAG, verifyClaudeSettings } from '../claude-settings-validation.js';
 import { ensureDefaultModel } from '../default-model.js';
 import { ensureDefaultEffortLevel } from '../default-effort-level.js';
 import { mergeReadPaths, safeChainReadPaths } from '../safe-chain.js';
@@ -233,7 +233,7 @@ export interface SandboxSettingsFile {
 
 // Same 3 files, same union-across-all approach as the bwrap shim's allowWrite/denyWrite
 // merge (src/bin/bwrap) — this matches Claude Code's actual settings merge model.
-// verifyClaudeSettingsOrExit already validated these files' JSON earlier in prepareLaunch,
+// verifyClaudeSettings already validated these files' JSON earlier in prepareLaunch,
 // so parse failures here are unexpected; skip the file defensively rather than crash the
 // launcher over it.
 function readSandboxSettingsFiles(): SandboxSettingsFile[] {
@@ -353,12 +353,12 @@ export const claudeCodeAdapter: AgentAdapter = {
   prepareLaunch: async (context) => {
     updateClaudeCode(log, { skip: context.args.adapterFlags.has(SKIP_UPDATE_FLAG) });
     verifyBwrapStubOrExit(BWRAP_SHIM, log);
-    await verifyClaudeSettingsOrExit(
+    await verifyClaudeSettings(
       claudeSettingsPaths(),
       context.args.adapterFlags.has(SKIP_SETTINGS_SCHEMA_FLAG),
       log,
     );
-    const settings = loadUserSettings(log);
+    const settings = loadUserSettings();
     if (settings.checkRtk) {
       verifyRtkInitialized();
       verifyRtkWriteAccess();

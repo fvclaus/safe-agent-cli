@@ -136,7 +136,10 @@ describe('resolveSymlinkCopyPlan', () => {
       let calls = 0;
       const result = await plan(f, async (cs) => { calls++; return cs.map(() => true); });
       expect(calls).toBe(0);
-      expect(result.errors).toEqual([`${join(f.root, 'data')} -> ${f.outside}: target is a folder; only files can be copied into the sandbox`]);
+      expect(result.errors).toEqual([
+        `${join(f.root, 'data')} -> ${f.outside}: target is a folder; only files can be copied into the sandbox`,
+        'Fix or remove these symlink(s) before launching.',
+      ]);
       expect(result.copies).toEqual([]);
     }));
 
@@ -149,7 +152,7 @@ describe('resolveSymlinkCopyPlan', () => {
         let calls = 0;
         const result = await plan(f, async (cs) => { calls++; return cs.map(() => true); });
         expect(calls).toBe(0);
-        expect(result.errors).toHaveLength(1);
+        expect(result.errors).toHaveLength(2);
         expect(result.errors[0]).toContain('outside your home folder');
       } finally {
         rmSync(elsewhere, { recursive: true, force: true });
@@ -163,5 +166,39 @@ describe('resolveSymlinkCopyPlan', () => {
       expect(result.errors).toEqual(['symlink approval aborted (Ctrl+C)']);
       expect(result.copies).toEqual([]);
       expect(loadSymlinkApprovals(f.approvalsPath).store.data).toEqual({});
+    }));
+
+  const headless = (f: Fixture, stopWithoutTerminal: boolean) =>
+    resolveSymlinkCopyPlan({
+      projectRoot: f.root, home: f.home, approvalsPath: f.approvalsPath, interactive: false, stopWithoutTerminal,
+    });
+
+  test('without a terminal, a not-yet-approved symlink is declined with a warning', () =>
+    withFixture(async (f) => {
+      symlinkSync(file(f.outside, 'env'), join(f.root, '.env'));
+      const result = await headless(f, false);
+      expect(result.errors).toEqual([]);
+      expect(result.declined).toHaveLength(1);
+      expect(result.warnings[0]).toContain('no terminal');
+    }));
+
+  test('without a terminal and with stopWithoutTerminal, a not-yet-approved symlink stops the launch', () =>
+    withFixture(async (f) => {
+      const target = file(f.outside, 'env');
+      symlinkSync(target, join(f.root, '.env'));
+      const result = await headless(f, true);
+      expect(result.errors).toHaveLength(1);
+      expect(result.errors[0]).toContain(`${join(f.root, '.env')} -> ${target}`);
+      expect(result.errors[0]).toContain('Run sbx-claude-code once from a terminal');
+      expect(result.copies).toEqual([]);
+    }));
+
+  test('without a terminal and with stopWithoutTerminal, an approved symlink is copied', () =>
+    withFixture(async (f) => {
+      symlinkSync(file(f.outside, 'env'), join(f.root, '.env'));
+      await plan(f, approveAll);
+      const result = await headless(f, true);
+      expect(result.errors).toEqual([]);
+      expect(result.copies).toHaveLength(1);
     }));
 });

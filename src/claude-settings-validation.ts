@@ -179,7 +179,8 @@ function describeSchemaSource(source: SchemaSource | undefined): string {
   }
 }
 
-export async function verifyClaudeSettingsOrExit(
+/** Validates the settings files and logs the outcome; throws when the launch must stop. */
+export async function verifyClaudeSettings(
   paths: string[],
   skipSchema: boolean,
   log: Log,
@@ -202,8 +203,11 @@ export async function verifyClaudeSettingsOrExit(
     );
     return;
   }
-  for (const e of result.errors) log('error', e);
-  log('error', 'Claude Code silently ignores malformed settings — fix them before launching.');
-  if (!skipSchema) log('error', `To launch anyway, pass ${SKIP_SETTINGS_SCHEMA_FLAG} (syntax is still checked).`);
-  process.exit(1);
+  throw new Error(
+    [
+      ...result.errors,
+      'Claude Code silently ignores malformed settings — fix them before launching.',
+      ...(skipSchema ? [] : [`To launch anyway, skip the schema check (${SKIP_SETTINGS_SCHEMA_FLAG}); syntax is still checked.`]),
+    ].join('\n'),
+  );
 }
