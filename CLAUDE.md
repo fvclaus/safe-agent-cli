@@ -113,8 +113,8 @@ in `~/.config/safe-agent-cli/settings.json`.
 
 Skills reach the sandbox through sbx's own machine-wide skill store (filled by `sbx skills import`, shared by
 every sandbox), never through a copy by this tool. Each launch compares the store (path from `sbx skills ls
---json`) with `~/.claude/skills` the way the import reads it (top-level symlinks followed, symlinks inside a
-skill skipped, a skill `~/.agents/skills` also has left out) and logs a `WARNING:` naming missing or differing
+--json`) with `~/.agents/skills` and `~/.claude/skills` the way the import reads them (top-level symlinks
+followed, symlinks inside a skill skipped, of a skill both have the `~/.agents/skills` copy) and logs a `WARNING:` naming missing or differing
 skills with `sbx skills import --force` as the fix; store-only skills are not reported. See
 `src/sbx/skill-store-drift.ts`.
 

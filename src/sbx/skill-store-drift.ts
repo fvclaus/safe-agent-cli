@@ -8,12 +8,12 @@ import { join, posix } from 'node:path';
 // host's ~/.claude/skills and says how to bring it up to date.
 //
 // The comparison follows what `sbx skills import` copies: every directory
-// directly under ~/.claude/skills (a top-level symlink followed), hidden
-// entries skipped, symlinks inside a skill skipped, every other file
-// byte-for-byte. A skill that ~/.agents/skills also has is not compared:
-// import takes that copy instead, as ~/.agents/skills comes first. Store
-// entries the host does not have are not reported either: they come from
-// `sbx skills add`, another agent's skills directory or a kit.
+// directly under ~/.agents/skills and ~/.claude/skills (a top-level symlink
+// followed), hidden entries skipped, symlinks inside a skill skipped, every
+// other file byte-for-byte. A skill both have is compared in its
+// ~/.agents/skills copy, the one import takes, as that directory comes first.
+// Store entries neither has are not reported: they come from `sbx skills add`,
+// another agent's skills directory or a kit.
 
 export const SKILL_STORE_UPDATE_COMMAND = 'sbx skills import --force';
 
@@ -64,14 +64,22 @@ export function sameSkillContent(hostSkill: string, storeSkill: string): boolean
   });
 }
 
-export function compareSkillStore(hostSkillsDir: string, storeDir: string, precedingSkillsDirs: string[]): SkillStoreDrift {
-  const shadowed = new Set(precedingSkillsDirs.flatMap(listSkillDirs));
+/**
+ * Compares the store with the skills of `skillsDirs`, in import order: of a
+ * skill several of them have, the first copy is compared.
+ */
+export function compareSkillStore(skillsDirs: string[], storeDir: string): SkillStoreDrift {
+  const firstCopies = new Map<string, string>();
+  for (const dir of skillsDirs) {
+    for (const skill of listSkillDirs(dir)) {
+      if (!firstCopies.has(skill)) firstCopies.set(skill, join(dir, skill));
+    }
+  }
   const stored = new Set(listSkillDirs(storeDir));
   const drift: SkillStoreDrift = { missing: [], changed: [] };
-  for (const skill of listSkillDirs(hostSkillsDir)) {
-    if (shadowed.has(skill)) continue;
+  for (const skill of [...firstCopies.keys()].sort()) {
     if (!stored.has(skill)) drift.missing.push(skill);
-    else if (!sameSkillContent(join(hostSkillsDir, skill), join(storeDir, skill))) drift.changed.push(skill);
+    else if (!sameSkillContent(firstCopies.get(skill)!, join(storeDir, skill))) drift.changed.push(skill);
   }
   return drift;
 }
@@ -110,8 +118,8 @@ export interface SkillStoreCheck {
 }
 
 /**
- * Checks the skill store for this launch: drift against ~/.claude/skills is a
- * warning. A copy of the launch-log mod in the store, which loads in every
+ * Checks the skill store for this launch: drift against ~/.agents/skills and
+ * ~/.claude/skills is a warning. A copy of the launch-log mod in the store, which loads in every
  * sandbox beside the one in the sandbox's own plugin folder, is removed; only a
  * failed removal is a warning. A failure to compare is a warning too: the
  * launch does not need the store.
@@ -125,10 +133,10 @@ export function checkSkillStore(
   let drift: SkillStoreDrift;
   try {
     storeDir = resolveSkillStoreDir();
-    drift = compareSkillStore(join(hostHome, '.claude', 'skills'), storeDir, [join(hostHome, '.agents', 'skills')]);
+    drift = compareSkillStore([join(hostHome, '.agents', 'skills'), join(hostHome, '.claude', 'skills')], storeDir);
   } catch (e) {
     return {
-      warnings: [`could not compare the sbx skill store with ~/.claude/skills: ${e instanceof Error ? e.message : String(e)}`],
+      warnings: [`could not compare the sbx skill store with ~/.agents/skills and ~/.claude/skills: ${e instanceof Error ? e.message : String(e)}`],
       fixed: [],
     };
   }
@@ -156,7 +164,7 @@ export function describeSkillStoreDrift(drift: SkillStoreDrift, storeDir: string
   if (drift.changed.length > 0) parts.push(`differs: ${drift.changed.join(', ')}`);
   if (parts.length === 0) return null;
   return (
-    `the sbx skill store (${storeDir}) is out of sync with ~/.claude/skills (${parts.join('; ')}). ` +
+    `the sbx skill store (${storeDir}) is out of sync with ~/.agents/skills and ~/.claude/skills (${parts.join('; ')}). ` +
     `Update it with '${SKILL_STORE_UPDATE_COMMAND}'; a running sandbox sees new skills after its next start.`
   );
 }

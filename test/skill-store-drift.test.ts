@@ -39,7 +39,7 @@ describe('compareSkillStore', () => {
     write(join(host, 'a', 'scripts', 'run.py'), 'print()');
     write(join(store, 'a', 'SKILL.md'), 'a');
     write(join(store, 'a', 'scripts', 'run.py'), 'print()');
-    expect(compareSkillStore(host, store, [agents])).toEqual({ missing: [], changed: [] });
+    expect(compareSkillStore([agents, host], store)).toEqual({ missing: [], changed: [] });
   });
 
   test('reports a missing skill, changed content, an extra file and a missing file', () => {
@@ -52,7 +52,7 @@ describe('compareSkillStore', () => {
     write(join(host, 'fewer', 'SKILL.md'), 'f');
     write(join(host, 'fewer', 'more.md'), 'f');
     write(join(store, 'fewer', 'SKILL.md'), 'f');
-    expect(compareSkillStore(host, store, [agents])).toEqual({
+    expect(compareSkillStore([agents, host], store)).toEqual({
       missing: ['missing'],
       changed: ['content', 'extra', 'fewer'],
     });
@@ -66,23 +66,38 @@ describe('compareSkillStore', () => {
     write(join(host, '.gitkeep'), '');
     write(join(host, '.hidden', 'SKILL.md'), 'h');
     write(join(store, 'linked', 'SKILL.md'), 'l');
-    expect(compareSkillStore(host, store, [agents])).toEqual({ missing: [], changed: [] });
+    expect(compareSkillStore([agents, host], store)).toEqual({ missing: [], changed: [] });
   });
 
-  test('a skill ~/.agents/skills also has is not compared', () => {
+  test('a skill both directories have is compared in its ~/.agents/skills copy', () => {
     write(join(host, 'both', 'SKILL.md'), 'claude copy');
     write(join(agents, 'both', 'SKILL.md'), 'agents copy');
     write(join(store, 'both', 'SKILL.md'), 'agents copy');
-    expect(compareSkillStore(host, store, [agents])).toEqual({ missing: [], changed: [] });
+    write(join(host, 'stale', 'SKILL.md'), 'claude copy');
+    write(join(agents, 'stale', 'SKILL.md'), 'agents copy');
+    write(join(store, 'stale', 'SKILL.md'), 'claude copy');
+    expect(compareSkillStore([agents, host], store)).toEqual({ missing: [], changed: ['stale'] });
+  });
+
+  test('reports ~/.agents/skills skills, whether ~/.claude/skills links to them or not', () => {
+    write(join(agents, 'linked', 'SKILL.md'), 'l');
+    symlinkSync(join('..', 'agents-skills', 'linked'), join(host, 'linked'));
+    write(join(agents, 'agents-only', 'SKILL.md'), 'a');
+    write(join(agents, 'changed', 'SKILL.md'), 'new');
+    write(join(store, 'changed', 'SKILL.md'), 'old');
+    expect(compareSkillStore([agents, host], store)).toEqual({
+      missing: ['agents-only', 'linked'],
+      changed: ['changed'],
+    });
   });
 
   test('store-only skills are not reported', () => {
     write(join(store, 'from-a-repo', 'SKILL.md'), 'r');
-    expect(compareSkillStore(host, store, [agents])).toEqual({ missing: [], changed: [] });
+    expect(compareSkillStore([agents, host], store)).toEqual({ missing: [], changed: [] });
   });
 
-  test('a missing host skills directory has nothing to compare', () => {
-    expect(compareSkillStore(join(root, 'absent'), store, [agents])).toEqual({ missing: [], changed: [] });
+  test('missing skills directories have nothing to compare', () => {
+    expect(compareSkillStore([agents, join(root, 'absent')], store)).toEqual({ missing: [], changed: [] });
     expect(listSkillDirs(join(root, 'absent'))).toEqual([]);
   });
 });
