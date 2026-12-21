@@ -267,9 +267,11 @@ scan, and notices that are followed by an interactive prompt anyway.
 
 A command the user has to run to fix an aborted launch is logged on its own line with `log('error', cmd, {
 command: true })` (a thrown `ErrorWithFixCommands` carries them to the entrypoint's `logFatal`). When the process
-exits with a nonzero code, those commands are copied to the clipboard, one per line, and an `INFO:` line says so
-(`src/clipboard.ts`: `pbcopy` on macOS, else `wl-copy` under Wayland, then `xclip` or `xsel` under X11); a failed
-copy is a `WARNING:` naming the reason.
+exits with a nonzero code in a terminal, it asks `Copy the command above to the clipboard? [y/N]` (Bun's
+synchronous `confirm`, since it runs in the `exit` handler; without a terminal nothing is asked or copied). On yes,
+those commands are copied to the clipboard, one per line, and an `INFO:` line says so (`src/clipboard.ts`: `pbcopy`
+on macOS, else `wl-copy` under Wayland, then `xclip` or `xsel` under X11); a failed copy is a `WARNING:` naming the
+reason.
 
 ## Generated CLAUDE.local.md of other folders
 

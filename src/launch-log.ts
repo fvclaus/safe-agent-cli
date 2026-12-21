@@ -63,8 +63,9 @@ const LABEL_COLORS: Readonly<Record<LaunchLogLevel, (text: string) => string>> =
 
 export interface LogOptions {
   /**
-   * Every line of `msg` is a shell command for the user to run. Commands logged as an `ERROR:` are copied to
-   * the clipboard when the process exits with a nonzero code, i.e. when they are the fix for an aborted launch.
+   * Every line of `msg` is a shell command for the user to run. For commands logged as an `ERROR:`, a process
+   * exiting with a nonzero code (an aborted launch, which they fix) asks in the terminal whether to copy them to
+   * the clipboard.
    */
   command?: boolean;
 }
@@ -99,7 +100,7 @@ export const log: Log = (level, msg, options = {}) => {
     if (!copyOnExitArmed) {
       copyOnExitArmed = true;
       process.once('exit', (code) => {
-        if (code !== 0) copyFixCommandsToClipboard();
+        if (code !== 0) offerToCopyFixCommands();
       });
     }
   }
@@ -110,10 +111,29 @@ export function fixCommandsLogged(): readonly string[] {
   return fixCommands;
 }
 
-/** Copies every command logged as an `ERROR:` with `command: true` to the clipboard and says so, or why not. */
-export function copyFixCommandsToClipboard(copy: (text: string) => ClipboardResult = copyToClipboard): void {
+// Bun's global confirm(): prints `message [y/N] ` and reads a line from stdin. Declared here because this project
+// typechecks against Node's types.
+declare const confirm: (message: string) => boolean;
+
+/**
+ * Asks the yes/no `question` in the terminal (`[y/N]`, answered with Enter); false without a terminal, where
+ * nothing is asked. Synchronous (Bun's `confirm`), since it runs in the process's `exit` handler.
+ */
+function askInTerminal(question: string): boolean {
+  return Boolean(process.stdin.isTTY && process.stdout.isTTY) && confirm(question);
+}
+
+/**
+ * Asks whether to copy every command logged as an `ERROR:` with `command: true` to the clipboard; on yes copies
+ * them, one per line, and says so, or why not.
+ */
+export function offerToCopyFixCommands(
+  ask: (question: string) => boolean = askInTerminal,
+  copy: (text: string) => ClipboardResult = copyToClipboard,
+): void {
   if (fixCommands.length === 0) return;
   const what = fixCommands.length === 1 ? 'the command above' : `the ${fixCommands.length} commands above`;
+  if (!ask(`Copy ${what} to the clipboard?`)) return;
   const result = copy(fixCommands.join('\n'));
   if (result.ok) {
     log('info', `copied ${what} to the clipboard (${result.tool}): paste ${fixCommands.length === 1 ? 'it' : 'them'} into a terminal`);
