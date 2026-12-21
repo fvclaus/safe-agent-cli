@@ -74,6 +74,8 @@ Every launch also:
   - copies the host's enabledPlugins, extraKnownMarketplaces, model,
     effortLevel, statusLine and crossSessionInbound into the sandbox's
     settings.json, installs the enabled plugins and copies keybindings.json;
+  - when the host's ~/.claude/settings.json runs the rtk hook, copies the
+    host's rtk (1.2.0 or later) into the sandbox with its hook;
   - connects the sandbox to the cross-session messaging hub (127.0.0.1:${ports.hub});
   - makes your microphone reachable for voice dictation (PipeWire TCP on
     127.0.0.1:${ports.voice}, no authentication, while the hub runs);
@@ -96,7 +98,7 @@ async function main(): Promise<void> {
     printHelp();
     return;
   }
-  const { copies, userSettings } = await runHostSteps({
+  const { copies, userSettings, rtk } = await runHostSteps({
     skipSettingsSchema: args.skipSettingsSchema,
     log,
     projectRoot: sbxProjectRoot(),
@@ -109,6 +111,7 @@ async function main(): Promise<void> {
     project,
     userSettings,
     symlinkTargets: copies.map((c) => c.target),
+    ...(rtk.kind === 'ready' && { rtkBinary: rtk.binary }),
     skipUpdate: args.skipUpdate,
   });
   const exitCode = args.command === 'shell' ? openShell(prepared) : await launchClaude(prepared, project, args.claudeArgs);

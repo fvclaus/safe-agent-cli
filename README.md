@@ -91,7 +91,7 @@ prevent.
 
 | Setting | Type | Default | Effect |
 |---------|------|---------|--------|
-| `checkRtk` | boolean | `false` | Before launching Claude, verify [rtk](https://github.com/rtk-ai/rtk) is initialized: the `rtk` binary is on PATH and `~/.claude/settings.json` contains the `rtk hook claude` PreToolUse hook (or a hook that runs an `rtk-hook-worktree-safe.sh` wrapper, under any path). Any failure aborts the launch with a hint to run `rtk init -g`. |
+| `checkRtk` | boolean | `false` | Before launching Claude, verify [rtk](https://github.com/rtk-ai/rtk) is initialized: the `rtk` binary is on PATH and `~/.claude/settings.json` contains the `rtk hook claude` PreToolUse hook (or a hook that runs an `rtk-hook-worktree-safe.sh` wrapper, under any path). Any failure aborts the launch with a hint to run `rtk init -g`. rtk must also be 1.2.0 or later: older versions rewrite git commands in Claude Code worktrees, where Claude Code refuses them ([rtk#3864](https://github.com/rtk-ai/rtk/issues/3864)); an older or unreadable version aborts the launch with the update command. Both sbx launch paths (`sbx-claude-code` and the claude-sbx extension) check only this version. |
 | `claudeFragmentsDir` | string | unset | Its presence is the on/off switch — when set, every `safe-claude-code` launch regenerates `CLAUDE.local.md` in the current repo from the markdown fragments in this directory (see "CLAUDE.local.md generation" below). Unset means the feature is entirely skipped. |
 | `defaultClaudeModel` | string | unset | Model for projects that name none: on every `safe-claude-code` or sbx launch, a project whose `.claude/settings.local.json` has no `model` gets this value written there (see "Per-project model and effort defaults" below). An alias (`opus`) or a full model id, passed on verbatim. Unset means no model is written. |
 | `sbxDockerfile` | string | unset | Dockerfile `sbx-claude-code` builds the sandbox image from when the project has no `sbx/Dockerfile`; `~` is expanded. Unset means the built-in minimal image. Start it with `FROM safe-agent-cli/default:latest` to keep voice, Node.js and the files sbx's Claude Code kit expects (`docker.io/sbx/claude`, which the default image builds on). |
@@ -166,8 +166,9 @@ Rules that only apply in Developer-Akademie-GmbH repos.
 - `gcp` (boolean) matches whether the launch has `--gcp`/`--google-cloud`
   enabled.
 - `rtk` (boolean) matches whether the rtk PreToolUse hook (`rtk hook claude`)
-  is installed — in `~/.claude/settings.json` for `safe-claude-code`; always
-  false for sbx launches, since sbx sandboxes have no rtk.
+  is installed — in `~/.claude/settings.json` for `safe-claude-code`; for sbx
+  launches, whether rtk goes into the sandbox (the host runs the rtk hook and
+  its `rtk` is 1.2.0 or later).
 - When a fragment sets more than one key, all of them must match (AND across
   keys). A key a fragment omits is a wildcard for that dimension; a fragment
   with no frontmatter at all always matches.

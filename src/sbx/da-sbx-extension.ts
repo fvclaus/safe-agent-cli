@@ -10,6 +10,7 @@ import {
   type Log,
 } from '../launch-log.js';
 import { runHostSteps } from './host-steps.js';
+import { hostRtk, installRtkPlugin, RTK_PLUGIN_ENV, rtkHookCommand, syncRtkHook, type HostRtk } from './rtk-sbx.js';
 import { requireOk, runCommand } from './lifecycle/sbx-cli.js';
 
 // safe-agent-cli as an extension of claude-sbx, the sandbox launcher of the
@@ -22,6 +23,11 @@ import { requireOk, runCommand } from './lifecycle/sbx-cli.js';
 // Without a terminal (a worker the orchestrator starts) every question the
 // host steps would ask stops the launch, naming the fix: launch once from a
 // terminal in that folder.
+//
+// rtk: when the host runs the rtk hook, sandboxSetup puts the rtk plugin with
+// the host's binary into the sandbox's home and loads it alongside the mod,
+// and beforeLaunch writes the hook into the sandbox's settings.json — see
+// rtk-sbx.ts.
 //
 // The launch-log mod (src/launch-log-plugin) reaches the sandbox as copied
 // files at their host path and is loaded through CLAUDE_CODE_PLUGIN_DIRS in
@@ -179,11 +185,44 @@ export async function prepare(ctx: PrepareContext): Promise<PrepareResult> {
   }
 }
 
-export async function sandboxSetup(_ctx: SandboxSetupContext): Promise<SandboxSetupResult> {
-  return { settings: { env: { CLAUDE_CODE_PLUGIN_DIRS: LAUNCH_LOG_PLUGIN_DIR } } };
+/** The rtk plugin's folder in the sandbox when sandboxSetup installed it, for beforeLaunch's hook. */
+let installedRtkPluginDir: string | undefined;
+
+/**
+ * Loads the launch-log mod and, when the host runs the rtk hook, installs the rtk plugin (see rtk-sbx.ts) and
+ * loads it too; beforeLaunch writes its hook. `prepare` already logged why rtk stays out; `claude-sbx shell`
+ * calls only this point.
+ */
+export async function sandboxSetup(ctx: SandboxSetupContext): Promise<SandboxSetupResult> {
+  return setUpSandbox(ctx, hostRtk());
 }
 
+/** sandboxSetup for the given host rtk. */
+export async function setUpSandbox(ctx: SandboxSetupContext, rtk: HostRtk): Promise<SandboxSetupResult> {
+  installedRtkPluginDir = rtk.kind === 'ready'
+    ? await installRtkPlugin(ctx.sandboxName, ctx.sandboxHome, rtk.binary, extensionLog(ctx))
+    : undefined;
+  const pluginDirs = installedRtkPluginDir === undefined
+    ? [LAUNCH_LOG_PLUGIN_DIR]
+    : [LAUNCH_LOG_PLUGIN_DIR, installedRtkPluginDir];
+  return {
+    settings: {
+      env: { CLAUDE_CODE_PLUGIN_DIRS: pluginDirs.join(':'), ...(installedRtkPluginDir !== undefined && RTK_PLUGIN_ENV) },
+    },
+  };
+}
+
+/**
+ * Writes (or removes) the rtk hook in the sandbox's settings.json, after claude-sbx's own write of it, then writes
+ * claude-sbx's launch log where the mod reads it.
+ */
 export async function beforeLaunch(ctx: BeforeLaunchContext): Promise<void> {
+  await syncRtkHook(
+    ctx.sandboxName,
+    ctx.sandboxHome,
+    installedRtkPluginDir === undefined ? undefined : rtkHookCommand(installedRtkPluginDir),
+    extensionLog(ctx),
+  );
   const dir = `${ctx.sandboxHome}/${SANDBOX_LAUNCH_LOG_DIR}`;
   requireOk(
     await runCommand(

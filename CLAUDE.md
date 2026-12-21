@@ -84,8 +84,10 @@ Separate from `safe-claude-code`'s bwrap-based (`proxy`) isolation. Both sbx lau
 claude-sbx with the extension (below), prepare the project on the host first (`src/sbx/host-steps.ts`), with
 no sandbox, sandbox name or image, in this order: the check for `CLAUDE.local.md` files generated for other
 folders, settings validation, the GitHub check, `sandbox.enabled: false` (see `src/claude-sandbox-setting.ts`),
-`effortLevel` and `model` seeding (see "Project defaults"), the symlink scan, `CLAUDE.local.md` generation
-(isolation `sbx`; `rtk` and `gcp` are false, since sbx sandboxes have neither), and the skill store check. A
+`effortLevel` and `model` seeding (see "Project defaults"), with `checkRtk` the rtk minimum version check
+(`verifyRtkVersion` in `src/rtk.ts`), whether rtk goes into the sandbox (below), the symlink scan,
+`CLAUDE.local.md` generation (isolation `sbx`; `gcp` is false, since sbx sandboxes have none; `rtk` is whether rtk
+goes in), and the skill store check. A
 launch that must stop throws. They write into the folder Claude starts in: the launch folder for
 `sbx-claude-code`, the project root for claude-sbx.
 
@@ -111,6 +113,19 @@ copied to its identical path in the sandbox (one-way, redone every launch) and l
 (`node_modules`, `.git`, `dist`, `build`, `.next`, `target`, `vendor`) extend via `sbxSymlinkScanExcludeDirs`
 in `~/.config/safe-agent-cli/settings.json`.
 
+rtk (`src/sbx/rtk-sbx.ts`): a host whose `~/.claude/settings.json` runs the rtk hook gets rtk in the sandbox, when
+its `rtk` is on PATH and at least 1.2.0 (otherwise a `WARNING:` and no rtk). The plugin `src/rtk-plugin` goes into
+the sandbox's `~/.claude/safe-agent-cli/rtk-plugin/` with the host's binary as `bin/rtk` (copied when its sha256
+differs; `sbx cp` keeps the host's owner and mode, so it is executable but cannot be chmod-ed there). Claude Code
+puts the plugin's `bin/` on the Bash tool's PATH, where the rewritten `rtk …` commands find it; the plugin is
+loaded through `CLAUDE_CODE_PLUGIN_DIRS`, after the launch-log mod. The hook itself, `"<plugin>/bin/rtk" hook
+claude`, goes into the sandbox's `~/.claude/settings.json` (`withRtkHook`, which also removes it when rtk stays
+out), where `/hooks` lists it; the host's own hook command is not used (it may run a wrapper the sandbox lacks). A
+binary that does not run there (`rtk --version` fails, e.g. another OS) is a `WARNING:` and neither plugin nor hook
+is set up. rtk would still print "No hook installed" into rewritten commands' output, so such sessions get
+`RTK_SUPPRESS_HOOK_WARNING=1`. `sbx-claude-code` installs the plugin in its setup stage and writes the hook at
+commit; the extension installs it in `sandboxSetup` and writes the hook in `beforeLaunch`.
+
 Skills reach the sandbox through sbx's own machine-wide skill store (filled by `sbx skills import`, shared by
 every sandbox), never through a copy by this tool. Each launch compares the store (path from `sbx skills ls
 --json`) with `~/.agents/skills` and `~/.claude/skills` the way the import reads them (top-level symlinks
@@ -130,10 +145,12 @@ and starts Claude with `sbx run -w <project root>`. It loads the module named by
   identical path in the sandbox on every start. It refuses a file inside a mounted folder (the project outside
   clone mode, the shared `~/.claude` folders, ...), so one a mount holds at its host path is left out and one
   mounted at another path stops the launch.
-- `sandboxSetup` returns `env.CLAUDE_CODE_PLUGIN_DIRS` (the mod's folder at its host path) for the sandbox's
+- `sandboxSetup` installs the rtk plugin when rtk goes in (see "sbx host steps") and returns
+  `env.CLAUDE_CODE_PLUGIN_DIRS` (the mod's folder at its host path, then the rtk plugin's) for the sandbox's
   settings.json; claude-sbx joins it after its own plugin folder. `claude-sbx shell` calls only this point and
   ignores its settings.
-- `beforeLaunch` writes claude-sbx's launch log, which holds the extension's lines too, to
+- `beforeLaunch` writes (or removes) the rtk hook in the sandbox's settings.json, then claude-sbx's launch log,
+  which holds the extension's lines too, to
   `~/.claude/safe-agent-cli/launch-log.json` in the sandbox, where the mod looks without
   `SAFE_AGENT_CLI_LAUNCH_LOG`. Lines go through claude-sbx's `log` (with their `OK:`/`SKIP:` label) and `warn`.
 

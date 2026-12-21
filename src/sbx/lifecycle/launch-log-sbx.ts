@@ -54,7 +54,7 @@ export async function pushLaunchLog(sandboxName: string): Promise<void> {
   }
 }
 
-/** The `sbx run -e` arguments that point the sandbox's Claude at the mod and the log. */
-export function launchLogEnvArgs({ pluginDir, logPath }: SandboxLaunchLog): string[] {
-  return ['-e', `CLAUDE_CODE_PLUGIN_DIRS=${pluginDir}`, '-e', `${LAUNCH_LOG_ENV}=${logPath}`];
+/** The `sbx run -e` arguments that point the sandbox's Claude at the mod, `otherPluginDirs` and the log. */
+export function launchLogEnvArgs({ pluginDir, logPath }: SandboxLaunchLog, otherPluginDirs: readonly string[] = []): string[] {
+  return ['-e', `CLAUDE_CODE_PLUGIN_DIRS=${[pluginDir, ...otherPluginDirs].join(':')}`, '-e', `${LAUNCH_LOG_ENV}=${logPath}`];
 }

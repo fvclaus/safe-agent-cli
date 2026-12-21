@@ -19,6 +19,7 @@ import { requireOk, runCommand, runInherit } from './sbx-cli.js';
 import { commitSandboxSettings, emptySettingsPlan, planHostSettings, readHostSettings } from './settings-plan.js';
 import { info, ok, runSteps, skip, stage, tagged, warn } from './stage-log.js';
 import { ensureTemplate } from './template.js';
+import { installRtkPlugin, RTK_PLUGIN_ENV, rtkHookCommand } from '../rtk-sbx.js';
 
 // The built-in sbx lifecycle of sbx-claude-code, in stages:
 //   probe      the reads, asked at once, and the image build when needed
@@ -33,6 +34,8 @@ export interface LifecycleOptions {
   userSettings: UserSettings;
   /** Approved project symlink targets, copied to the identical absolute path. */
   symlinkTargets: string[];
+  /** The host's rtk binary, when rtk goes into the sandbox — see ../rtk-sbx.ts. */
+  rtkBinary?: string;
   skipUpdate: boolean;
   home?: string;
 }
@@ -145,6 +148,7 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
   const hostSettings = readHostSettings(home);
   const plan = emptySettingsPlan(sandboxHookUrl(ports.relay));
   let voice = false;
+  let rtkPluginDir: string | undefined;
   await stage('setup', () =>
     runSteps([
       ['notifications', async () => {
@@ -169,13 +173,21 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
       ['global config links', () => linkGlobalConfig(name, home)],
       ['keybindings', () => applyKeybindings(name, home)],
       ['launch log', () => installLaunchLogPlugin(name)],
+      ['rtk', async () => {
+        if (options.rtkBinary === undefined) skip('rtk: not going into the sandbox');
+        else rtkPluginDir = await installRtkPlugin(name, await sandboxHome(name), options.rtkBinary, tagged);
+        if (rtkPluginDir !== undefined) plan.rtkHookCommand = rtkHookCommand(rtkPluginDir);
+      }],
     ]),
   );
 
   await stage('commit', () => commitSandboxSettings(name, plan));
 
-  const envArgs = [...launchLogEnvArgs(await sandboxLaunchLogPaths(name))];
+  const envArgs = [...launchLogEnvArgs(await sandboxLaunchLogPaths(name), rtkPluginDir === undefined ? [] : [rtkPluginDir])];
   if (voice) envArgs.push('-e', `PULSE_SERVER=${pulseServer(ports.voice)}`);
+  if (rtkPluginDir !== undefined) {
+    for (const [key, value] of Object.entries(RTK_PLUGIN_ENV)) envArgs.push('-e', `${key}=${value}`);
+  }
   return { sandboxName: name, envArgs };
 }
 
