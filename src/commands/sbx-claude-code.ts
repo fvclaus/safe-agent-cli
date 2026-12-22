@@ -72,8 +72,9 @@ Every launch also:
   - adds localhost and sbxNetworkAllow to sbx's machine-wide network policy;
   - copies approved symlink targets and sbxCopyFiles into the sandbox;
   - copies the host's enabledPlugins, extraKnownMarketplaces, model,
-    effortLevel, statusLine and crossSessionInbound into the sandbox's
-    settings.json, installs the enabled plugins and copies keybindings.json;
+    effortLevel, statusLine, crossSessionInbound, outputStyle,
+    autoMemoryEnabled and tui into the sandbox's settings.json, installs the
+    enabled plugins and copies keybindings.json;
   - connects the sandbox to the cross-session messaging hub (127.0.0.1:${ports.hub});
   - makes your microphone reachable for voice dictation (PipeWire TCP on
     127.0.0.1:${ports.voice}, no authentication, while the hub runs);
