@@ -43,6 +43,8 @@ export interface ResolveSymlinkCopyPlanOptions {
   approvalsPath?: string;
   /** Overrides the interactive checklist — for tests. Called only with not-yet-approved candidates. */
   select?: (candidates: SymlinkCandidate[]) => Promise<ChecklistOutcome>;
+  /** Shows the checklist when there is a terminal; default: `promptSymlinkChecklist`. */
+  prompt?: typeof promptSymlinkChecklist;
   /** Whether a terminal can show the checklist; default: stdin is a TTY. */
   interactive?: boolean;
   /** Without a terminal, stop on not-yet-approved candidates instead of declining them for this launch. */
@@ -103,7 +105,7 @@ export async function resolveSymlinkCopyPlan(options: ResolveSymlinkCopyPlanOpti
     if (options.select !== undefined) {
       outcome = await options.select(pending);
     } else if (options.interactive ?? Boolean(process.stdin.isTTY)) {
-      outcome = await promptSymlinkChecklist(options.projectRoot, pending);
+      outcome = await (options.prompt ?? promptSymlinkChecklist)(options.projectRoot, pending);
     } else if (options.stopWithoutTerminal) {
       result.errors.push(
         `no terminal to ask about ${pending.length} project symlink(s) pointing outside ${options.projectRoot}:\n` +
