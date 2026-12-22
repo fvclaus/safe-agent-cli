@@ -4,8 +4,10 @@ import { expandHome, formatGenerateSummary, generateClaudeLocalMd } from '../cla
 import { claudeSettingsPaths, verifyClaudeSettings } from '../claude-settings-validation.js';
 import { ensureClaudeSandboxSetting } from '../claude-sandbox-setting.js';
 import { ensureDefaultEffortLevel } from '../default-effort-level.js';
+import { promptEffortLevelUpdate } from '../default-effort-level-prompt.js';
 import { ensureDefaultModel } from '../default-model.js';
 import { resolveForeignGeneratedClaudeMds } from '../generated-claude-md-check.js';
+import { promptForeignGeneratedClaudeMds } from '../generated-claude-md-prompt.js';
 import { gitDir, gitRepoDetectedMessage } from '../git-remote.js';
 import { ErrorWithFixCommands, LAUNCH_LOG_PLUGIN_NAME, type Log } from '../launch-log.js';
 import { loadUserSettings, type UserSettings } from '../user-settings.js';
@@ -18,6 +20,7 @@ import {
 } from './clone-mode.js';
 import { isGithubConfiguredGlobally } from './github-secret.js';
 import { checkSkillStore } from './skill-store-drift.js';
+import { promptSymlinkChecklist } from './symlink-approval-prompt.js';
 import { resolveSymlinkCopyPlan, uncopyableReason } from './symlink-copies.js';
 import type { SymlinkCandidate } from './symlink-scan.js';
 
@@ -38,6 +41,9 @@ export interface HostStepsResult {
   userSettings: UserSettings;
 }
 
+/** Runs `body`, which shows one prompt and returns once it has unmounted, while nothing else draws on the terminal. */
+export type WithTerminal = <T>(body: () => Promise<T>) => Promise<T>;
+
 export interface HostStepsOptions {
   skipSettingsSchema: boolean;
   log: Log;
@@ -52,6 +58,8 @@ export interface HostStepsOptions {
    * without an answer. Generated CLAUDE.local.md files of other folders stop the launch either way.
    */
   stopWithoutTerminal: boolean;
+  /** Wraps every prompt, for a caller that draws on the terminal itself; default: the prompt just runs. */
+  withTerminal?: WithTerminal;
   /** sbx clones the repository instead of mounting it — see clone-mode.ts. */
   clone?: boolean;
   /** Runs after the check for generated CLAUDE.local.md files of other folders, before anything else. */
@@ -59,8 +67,11 @@ export interface HostStepsOptions {
 }
 
 export async function runHostSteps(options: HostStepsOptions): Promise<HostStepsResult> {
-  const { log, projectRoot, workDir, interactive } = options;
-  await resolveForeignGeneratedClaudeMds(workDir, log, { interactive });
+  const { log, projectRoot, workDir, interactive, withTerminal = (body) => body() } = options;
+  await resolveForeignGeneratedClaudeMds(workDir, log, {
+    interactive,
+    prompt: (files) => withTerminal(() => promptForeignGeneratedClaudeMds(files)),
+  });
   options.afterGeneratedClaudeMdCheck?.();
 
   await verifyClaudeSettings(claudeSettingsPaths(homedir(), workDir), options.skipSettingsSchema, log);
@@ -82,6 +93,7 @@ export async function runHostSteps(options: HostStepsOptions): Promise<HostSteps
     cwd: workDir,
     isInteractive: interactive,
     stopWithoutTerminal: options.stopWithoutTerminal,
+    prompt: (props) => withTerminal(() => promptEffortLevelUpdate(props)),
   });
   const userSettings = loadUserSettings();
   ensureDefaultModel(userSettings.defaultClaudeModel, log, workDir);
@@ -94,6 +106,7 @@ export async function runHostSteps(options: HostStepsOptions): Promise<HostSteps
     projectRoot,
     interactive,
     stopWithoutTerminal: options.stopWithoutTerminal,
+    prompt: (root, candidates) => withTerminal(() => promptSymlinkChecklist(root, candidates)),
     ...(userSettings.sbxSymlinkScanExcludeDirs !== undefined && {
       excludeDirs: userSettings.sbxSymlinkScanExcludeDirs,
     }),

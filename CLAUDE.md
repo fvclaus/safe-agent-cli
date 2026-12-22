@@ -137,6 +137,11 @@ and starts Claude with `sbx run -w <project root>`. It loads the module named by
   `~/.claude/safe-agent-cli/launch-log.json` in the sandbox, where the mod looks without
   `SAFE_AGENT_CLI_LAUNCH_LOG`. Lines go through claude-sbx's `log` (with their `OK:`/`SKIP:` label) and `warn`.
 
+claude-sbx redraws its live progress on a timer, so every host-step prompt runs inside its `ctx.prompt` (passed to
+`runHostSteps` as `withTerminal`), which pauses the drawing and holds log lines back until the prompt has unmounted.
+A new prompt in the host steps must go through `withTerminal` too. A claude-sbx without `ctx.prompt` draws over the
+prompts; `CLAUDE_SBX_PLAIN_LOG=1` turns its live progress off.
+
 Without a terminal (a worker the orchestrator starts) every question stops the launch with what to do: generated
 `CLAUDE.local.md` files of other folders, an effort level that differs from the global one, and a
 not-yet-approved symlink. Running `sbx-claude-code` once from a terminal in that folder answers them. claude-sbx shows

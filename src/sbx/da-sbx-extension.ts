@@ -23,6 +23,11 @@ import { requireOk, runCommand } from './lifecycle/sbx-cli.js';
 // host steps would ask stops the launch, naming the fix: launch once from a
 // terminal in that folder.
 //
+// claude-sbx redraws its live progress on a timer, over anything else on the
+// terminal. Every question therefore runs inside ctx.prompt, which stops the
+// drawing and holds log lines back until the question is answered. A claude-sbx
+// without ctx.prompt draws over the question unless CLAUDE_SBX_PLAIN_LOG=1.
+//
 // The launch-log mod (src/launch-log-plugin) reaches the sandbox as copied
 // files at their host path and is loaded through CLAUDE_CODE_PLUGIN_DIRS in
 // the sandbox's settings; the log, everything claude-sbx and this extension
@@ -55,6 +60,8 @@ export interface ExtensionContext {
   log: (message: string) => void; // >> [<stage>/<step>] message
   warn: (message: string) => void; // !! [<stage>/<step>] WARNING: message (yellow)
   step: (name: string, body: () => Promise<void>) => Promise<void>;
+  /** Pauses the live progress and holds log lines back while `body` asks one question; missing in older versions. */
+  prompt?: <T>(body: () => Promise<T>) => Promise<T>;
 }
 
 interface RunningSandbox { sandboxHome: string }
@@ -171,6 +178,7 @@ export async function prepare(ctx: PrepareContext): Promise<PrepareResult> {
       workDir: ctx.projectRoot,
       interactive: ctx.interactive,
       stopWithoutTerminal: true,
+      ...(ctx.prompt !== undefined && { withTerminal: ctx.prompt }),
       clone: ctx.cloneMode,
     });
     return { copyFiles: filesToCopy([...copyPaths, ...launchLogPluginFiles()], ctx, log) };
