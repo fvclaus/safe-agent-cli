@@ -180,9 +180,9 @@ folder>`). Its lines carry `[stage/step]` after the level prefix (`src/sbx/lifec
   a `WARNING:`).
 - Every launch adds `localhost` plus `sbxNetworkAllow` to sbx's machine-wide network policy, copies approved
   symlink targets (identical absolute path) and `sbxCopyFiles` (`~`-relative) in, copies the host's
-  `enabledPlugins`, `extraKnownMarketplaces`, `model`, `effortLevel`, `statusLine` and `crossSessionInbound`
-  into the sandbox's settings.json, installs the enabled plugins, copies `keybindings.json`, and runs
-  `claude update` inside at most once per local calendar day (`--skip-update` skips it).
+  `enabledPlugins`, `extraKnownMarketplaces`, `model`, `effortLevel`, `statusLine`, `crossSessionInbound`,
+  `outputStyle`, `autoMemoryEnabled` and `tui` into the sandbox's settings.json, installs the enabled plugins,
+  copies `keybindings.json`, and runs `claude update` inside at most once per local calendar day (`--skip-update` skips it).
 - Host listeners bind 127.0.0.1 on a block of three ports derived from the uid (`src/host-ports.ts`), so
   two accounts never collide: the cross-session messaging hub (`src/sbx/messaging/`, run by Bun as the hidden
   `__hub` subcommand, one per account, spokes run by the sandbox's `node`), PipeWire's PulseAudio TCP module
