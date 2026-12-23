@@ -19,6 +19,7 @@ import { requireOk, runCommand, runInherit } from './sbx-cli.js';
 import { commitSandboxSettings, emptySettingsPlan, planHostSettings, readHostSettings } from './settings-plan.js';
 import { info, ok, runSteps, skip, stage, tagged, warn } from './stage-log.js';
 import { ensureTemplate } from './template.js';
+import { collectRtkGain } from '../rtk-gain.js';
 import { installRtkPlugin, RTK_PLUGIN_ENV, rtkHookCommand } from '../rtk-sbx.js';
 
 // The built-in sbx lifecycle of sbx-claude-code, in stages:
@@ -28,6 +29,7 @@ import { installRtkPlugin, RTK_PLUGIN_ENV, rtkHookCommand } from '../rtk-sbx.js'
 //   setup      everything that puts the sandbox in shape, at once
 //   commit     the one write of the sandbox's settings.json
 //   launch     `sbx run`
+//   exit       after Claude exited: its rtk statistics go to the host
 
 export interface LifecycleOptions {
   project: ResolvedProject;
@@ -44,6 +46,8 @@ export interface PreparedSandbox {
   sandboxName: string;
   /** `sbx run -e` arguments for this launch. */
   envArgs: string[];
+  /** Whether rtk goes into the sandbox, so that its statistics are collected. */
+  hasRtk: boolean;
 }
 
 async function sandboxExists(name: string): Promise<boolean> {
@@ -178,6 +182,9 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
         else rtkPluginDir = await installRtkPlugin(name, await sandboxHome(name), options.rtkBinary, tagged);
         if (rtkPluginDir !== undefined) plan.rtkHookCommand = rtkHookCommand(rtkPluginDir);
       }],
+      ['rtk gain', async () => {
+        if (options.rtkBinary !== undefined) await collectRtkGain(name, 'launch', tagged);
+      }],
     ]),
   );
 
@@ -188,7 +195,7 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
   if (rtkPluginDir !== undefined) {
     for (const [key, value] of Object.entries(RTK_PLUGIN_ENV)) envArgs.push('-e', `${key}=${value}`);
   }
-  return { sandboxName: name, envArgs };
+  return { sandboxName: name, envArgs, hasRtk: options.rtkBinary !== undefined };
 }
 
 /** Starts Claude in the prepared sandbox, in the launch folder, and returns its exit code. */
@@ -206,6 +213,11 @@ export async function launchClaude(prepared: PreparedSandbox, project: ResolvedP
     },
     { close: false },
   );
+}
+
+/** What is left to do once Claude has exited. Never throws, so Claude's exit code stays the launcher's. */
+export async function afterClaude(prepared: PreparedSandbox): Promise<void> {
+  if (prepared.hasRtk) await stage('exit', () => collectRtkGain(prepared.sandboxName, 'exit', tagged), { close: false });
 }
 
 /** Opens an interactive bash in the prepared sandbox and returns its exit code. */

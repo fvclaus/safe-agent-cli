@@ -328,6 +328,7 @@ same, so it can point you here when a mount looks wrong.
 - `src/commands/sbx-claude-code.ts`, `src/sbx/lifecycle/`, `src/sbx/messaging/`, `src/sbx/voice.ts`, `src/sbx/default.Dockerfile` — The built-in sbx lifecycle of `sbx-claude-code`.
 - `src/notify/` — Desktop notifications for `safe-claude-code` and `sbx-claude-code`: the hooks, and the relay that shows and dismisses them.
 - `src/sbx/host-steps.ts`, `src/sbx/` — Host-side preparation of an sbx launch (settings validation, `sandbox.enabled: false`, project defaults, symlink approvals turned into files to copy, fragments).
+- `src/sbx/rtk-sbx.ts`, `src/sbx/rtk-gain.ts` — rtk inside the sandbox, and its statistics added to the host's `rtk gain` when Claude exits and at the next launch. After `rtk gain --reset` on the host, the commands of sandboxes that still exist come back; `--by-rule`, `--by-pipeline`, `--by-method` and `--by-layer` count the host's commands only.
 - `src/sbx/da-sbx-extension.ts` — That preparation as an extension of the infrastructure repo's claude-sbx launcher.
 - `src/claude-fragments.ts`, `src/fragments/` — CLAUDE.local.md generation and the built-in fragments.
 - `src/user-settings.ts` — Strict parsing of `~/.config/safe-agent-cli/settings.json`.

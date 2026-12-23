@@ -126,6 +126,24 @@ is set up. rtk would still print "No hook installed" into rewritten commands' ou
 `RTK_SUPPRESS_HOOK_WARNING=1`. `sbx-claude-code` installs the plugin in its setup stage and writes the hook at
 commit (`withRtkHook`); the extension installs it in `sandboxSetup` and returns the hook in that point's settings.
 
+rtk gain (`src/sbx/rtk-gain.ts`): a sandbox's rtk records into its own `history.db`, so both sbx launch paths add
+those rows to the host's, where `rtk gain` shows them. This happens right after Claude exits (`afterSession`; in
+`sbx-claude-code` after `sbx run` returns) and, for what that missed, during the setup of the next launch. One `sbx
+exec` of Node in the sandbox prints the rows as JSON; the host inserts the ones it lacks in one transaction, only when
+both databases have the same rtk schema version, after backing its own up once to
+`$XDG_STATE_HOME/safe-agent-cli/sbx/rtk-history-backup.db`. A stopped sandbox is never started for it: `sbx exec` and
+`sbx cp` both would, so the collection after a session checks `sbx inspect` first. It takes at most 10 seconds and
+every failure is a `WARNING:`. The database is not mounted instead, because SQLite's WAL mode needs memory shared by
+all its users, which a host and a microVM don't have. Accepted limits:
+
+- `rtk gain --reset` on the host does not reach the sandboxes: the rows of those that still exist come back at the next
+  collection. Sandboxes are recreated often, so nothing guards against it.
+- A session whose collection was missed (the terminal was closed, the launcher killed) is lost when its sandbox is
+  removed or recreated before the next launch.
+- Only tables with one row per event are collected (`commands`, `parse_failures`, `hook_decisions`,
+  `recall_events`). `engine_attribution` holds running totals, which would count twice, so `--by-rule`,
+  `--by-pipeline`, `--by-method` and `--by-layer` show the host only. `rtk recall`'s own database stays out too.
+
 Skills reach the sandbox through sbx's own machine-wide skill store (filled by `sbx skills import`, shared by
 every sandbox), never through a copy by this tool. Each launch compares the store (path from `sbx skills ls
 --json`) with `~/.agents/skills` and `~/.claude/skills` the way the import reads them (top-level symlinks
@@ -151,10 +169,12 @@ and starts Claude with `sbx run -w <project root>`. It loads the module named by
   already there, once, and removes what an earlier launch returned and this one does not. Only claude-sbx writes
   that file: it does so with `sbx cp`, which leaves it owned by the host's uid, so the sandbox user may not be able
   to write to it. `claude-sbx shell` calls only this point and ignores its settings.
-- `beforeLaunch` writes claude-sbx's launch log,
-  which holds the extension's lines too, to
+- `beforeLaunch` writes claude-sbx's launch log, which holds the extension's lines too, to
   `~/.claude/safe-agent-cli/launch-log.json` in the sandbox, where the mod looks without
   `SAFE_AGENT_CLI_LAUNCH_LOG`. Lines go through claude-sbx's `log` (with their `OK:`/`SKIP:` label) and `warn`.
+- `afterSession` adds the session's rtk statistics to the host's (see "rtk gain" above). claude-sbx calls it once `sbx
+  run` has returned, for `run` and `clone`, but not when the launcher dies of a signal. A throw there would replace
+  Claude's exit code.
 
 Without a terminal (a worker the orchestrator starts) every question stops the launch with what to do: generated
 `CLAUDE.local.md` files of other folders, an effort level that differs from the global one, and a

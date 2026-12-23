@@ -10,6 +10,7 @@ import {
   type Log,
 } from '../launch-log.js';
 import { runHostSteps } from './host-steps.js';
+import { collectRtkGain } from './rtk-gain.js';
 import { hostRtk, installRtkPlugin, RTK_PLUGIN_ENV, rtkHookCommand, rtkHookGroup, type HostRtk } from './rtk-sbx.js';
 import { requireOk, runCommand } from './lifecycle/sbx-cli.js';
 
@@ -27,6 +28,8 @@ import { requireOk, runCommand } from './lifecycle/sbx-cli.js';
 // rtk: when the host runs the rtk hook, sandboxSetup puts the rtk plugin with
 // the host's binary into the sandbox's home, loads it alongside the mod and
 // returns the hook for the sandbox's settings.json — see rtk-sbx.ts.
+// sandboxSetup and afterSession add what that rtk recorded to the host's
+// `rtk gain` — see rtk-gain.ts.
 //
 // The launch-log mod (src/launch-log-plugin) reaches the sandbox as copied
 // files at their host path and is loaded through CLAUDE_CODE_PLUGIN_DIRS in
@@ -191,7 +194,12 @@ export async function prepare(ctx: PrepareContext): Promise<PrepareResult> {
  * logged why rtk stays out; `claude-sbx shell` calls only this point and ignores the settings.
  */
 export async function sandboxSetup(ctx: SandboxSetupContext): Promise<SandboxSetupResult> {
-  return setUpSandbox(ctx, hostRtk());
+  const rtk = hostRtk();
+  const [result] = await Promise.all([
+    setUpSandbox(ctx, rtk),
+    rtk.kind === 'ready' ? collectRtkGain(ctx.sandboxName, 'launch', extensionLog(ctx)) : undefined,
+  ]);
+  return result;
 }
 
 /** sandboxSetup for the given host rtk. */
@@ -218,4 +226,9 @@ export async function beforeLaunch(ctx: BeforeLaunchContext): Promise<void> {
     ),
     'writing the launch log into the sandbox',
   );
+}
+
+/** Adds the session's rtk statistics to the host's. A throw would replace Claude's exit code; collectRtkGain never does. */
+export async function afterSession(ctx: AfterSessionContext): Promise<void> {
+  if (hostRtk().kind === 'ready') await collectRtkGain(ctx.sandboxName, 'exit', extensionLog(ctx));
 }
