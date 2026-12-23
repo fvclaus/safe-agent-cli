@@ -2,7 +2,7 @@ import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { sandboxHome } from './sandbox-home.js';
-import { requireOk, runCommand } from './sbx-cli.js';
+import { copyIntoSandbox, requireOk, runCommand } from './sbx-cli.js';
 import { ok } from './stage-log.js';
 
 // Two kinds of host files are copied into the sandbox on every launch, one
@@ -40,7 +40,7 @@ export function resolveHomeCopies(specs: readonly string[], home: string = homed
   });
 }
 
-/** Copies one host file to `dest` in the sandbox. Its folder is created as root (an absolute host path need not be anywhere the sandbox user may write), then handed to the sandbox user. */
+/** Copies one host file to `dest` in the sandbox. Its folder is created as root (an absolute host path need not be anywhere the sandbox user may write), then handed to the sandbox user, as is the file. */
 async function pushFile(sandboxName: string, hostPath: string, dest: string): Promise<void> {
   const dir = dirname(dest);
   requireOk(
@@ -51,7 +51,7 @@ async function pushFile(sandboxName: string, hostPath: string, dest: string): Pr
     ]),
     `creating ${dir} in sandbox ${sandboxName}`,
   );
-  requireOk(await runCommand(['sbx', 'cp', realpathSync(hostPath), `${sandboxName}:${dest}`]), `copying ${hostPath} into sandbox ${sandboxName}`);
+  await copyIntoSandbox(sandboxName, realpathSync(hostPath), dest);
 }
 
 export async function copySymlinkTargets(sandboxName: string, targets: readonly string[]): Promise<void> {

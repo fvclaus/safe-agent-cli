@@ -2,12 +2,14 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type HookRegistration, withNotifyHooks } from '../../notify/hooks.js';
+import { withRtkHook } from '../rtk-sbx.js';
 import { sandboxHome } from './sandbox-home.js';
-import { runCommand } from './sbx-cli.js';
+import { copyIntoSandbox, runCommand } from './sbx-cli.js';
 import { info, ok, warn } from './stage-log.js';
 
 // The settings.json keys that mean the same in a container. Permission rules
-// and hooks describe the host and stay out. A statusLine command only works
+// and hooks describe the host and stay out; the sandbox gets hooks of its own
+// (notifications, rtk). A statusLine command only works
 // when the files it runs exist in the sandbox (sbxCopyFiles puts them there).
 // crossSessionInbound decides whether messages from other sessions reach the
 // sandbox's Claude without approval. The launch-log mod shows the log only in
@@ -52,6 +54,8 @@ export interface SettingsPlan {
   hookUrl: string;
   /** The relay hooks the sandbox should have (empty removes them). */
   hooks: HookRegistration[];
+  /** The rtk hook's command (see ../rtk-sbx.ts); undefined removes it. */
+  rtkHookCommand?: string;
 }
 
 export function emptySettingsPlan(hookUrl: string): SettingsPlan {
@@ -94,7 +98,8 @@ export function mergeSettingsPatch(existing: Record<string, unknown>, patch: Set
 /** The sandbox's settings.json with `plan` folded in, or null when that changes nothing. Keys the plan doesn't touch survive. */
 export function applySettingsPlan(existing: Record<string, unknown>, plan: SettingsPlan): Record<string, unknown> | null {
   const patched = mergeSettingsPatch(existing, plan.patch);
-  const next = withNotifyHooks(patched, plan.hookUrl, plan.hooks) ?? patched;
+  const notified = withNotifyHooks(patched, plan.hookUrl, plan.hooks) ?? patched;
+  const next = withRtkHook(notified, plan.rtkHookCommand);
   return JSON.stringify(next) === JSON.stringify(existing) ? null : next;
 }
 
@@ -126,12 +131,12 @@ export function planHostSettings(plan: SettingsPlan, hostSettings: Record<string
  */
 export async function commitSandboxSettings(sandboxName: string, plan: SettingsPlan): Promise<void> {
   const home = await sandboxHome(sandboxName);
-  const remote = `${sandboxName}:${home}/.claude/settings.json`;
+  const remote = `${home}/.claude/settings.json`;
   const tmpDir = mkdtempSync(join(tmpdir(), 'safe-agent-cli-settings-'));
   const local = join(tmpDir, 'settings.json');
   try {
     // A sandbox that never ran Claude has no settings.json: an empty start.
-    const pull = await runCommand(['sbx', 'cp', remote, local]);
+    const pull = await runCommand(['sbx', 'cp', `${sandboxName}:${remote}`, local]);
     let existing: Record<string, unknown> = {};
     if (pull.exitCode === 0 && existsSync(local)) {
       try {
@@ -148,12 +153,17 @@ export async function commitSandboxSettings(sandboxName: string, plan: SettingsP
       return;
     }
     writeFileSync(local, `${JSON.stringify(next, null, 2)}\n`);
-    const push = await runCommand(['sbx', 'cp', local, remote]);
-    if (push.exitCode !== 0) {
-      warn(`could not write the sandbox's settings.json (plugins may stay inactive, notifications off): ${push.stderr.trim()}`);
+    try {
+      await copyIntoSandbox(sandboxName, local, remote);
+    } catch (e) {
+      warn(`could not write the sandbox's settings.json (plugins may stay inactive, notifications off): ${e instanceof Error ? e.message : String(e)}`);
       return;
     }
-    const parts = [...plan.applied, plan.hooks.length > 0 ? 'notification hooks' : 'no notification hooks'];
+    const parts = [
+      ...plan.applied,
+      plan.hooks.length > 0 ? 'notification hooks' : 'no notification hooks',
+      plan.rtkHookCommand !== undefined ? 'rtk hook' : 'no rtk hook',
+    ];
     ok(`sandbox settings.json updated: ${parts.join(', ')}`);
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
+import { ErrorWithFixCommands, type Log } from './launch-log.js';
 import { isAncestor } from './safe-chain.js';
 
 // rtk (https://github.com/rtk-ai/rtk) rewrites Bash calls through a PreToolUse
@@ -69,6 +70,66 @@ export function rtkInitializationFailures(home: string = homedir()): string[] {
   }
 
   return failures;
+}
+
+// TODO: remove the minimum version check (this block and its calls in
+// adapters/claude-code.ts, sbx/host-steps.ts and sbx/rtk-sbx.ts) after 2027-01-15.
+// Before 1.2.0, `rtk hook claude` rewrites `git …` to `rtk git …` in Claude
+// Code worktrees too, and Claude Code's worktree guard refuses every rewritten
+// git command (https://github.com/rtk-ai/rtk/issues/3864).
+const RTK_MIN_VERSION: readonly [number, number, number] = [1, 2, 0];
+const RTK_UPDATE_COMMAND = 'curl -fsSL https://raw.githubusercontent.com/rtk-ai/rtk/refs/heads/master/install.sh | sh';
+
+/** The first `X.Y.Z` in `rtk --version` output (e.g. `rtk 1.4.0`), or undefined when there is none. */
+function parseRtkVersion(output: string): [number, number, number] | undefined {
+  const match = /(\d+)\.(\d+)\.(\d+)/.exec(output);
+  if (match === null) return undefined;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+function isVersionAtLeast(version: readonly number[], min: readonly number[]): boolean {
+  for (let i = 0; i < min.length; i++) {
+    const v = version[i] ?? 0;
+    const m = min[i] ?? 0;
+    if (v !== m) return v > m;
+  }
+  return true;
+}
+
+/** Why the installed rtk does not satisfy RTK_MIN_VERSION, or undefined when it does. */
+export function installedRtkVersionFailure(): string | undefined {
+  const result = spawnSync('rtk', ['--version'], { encoding: 'utf8' });
+  if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT') {
+    return 'the `rtk` binary is not on PATH';
+  }
+  if (result.error !== undefined || result.status !== 0) {
+    const reason = result.error?.message ?? (result.stderr.trim() || `exit code ${result.status}`);
+    return `\`rtk --version\` failed: ${reason}`;
+  }
+  const version = parseRtkVersion(result.stdout);
+  if (version === undefined) {
+    return `cannot read the rtk version from \`rtk --version\` output: ${JSON.stringify(result.stdout.trim())}`;
+  }
+  if (isVersionAtLeast(version, RTK_MIN_VERSION)) return undefined;
+  return `rtk ${version.join('.')} is older than ${RTK_MIN_VERSION.join('.')}, which stops rewriting git commands ` +
+    'in Claude Code worktrees (https://github.com/rtk-ai/rtk/issues/3864)';
+}
+
+/**
+ * For the `checkRtk` user setting: logs an `OK:` line when the installed rtk is at least RTK_MIN_VERSION, and
+ * throws with the update command otherwise.
+ */
+export function verifyRtkVersion(log: Log): void {
+  const failure = installedRtkVersionFailure();
+  if (failure === undefined) {
+    log('ok', `rtk is at least ${RTK_MIN_VERSION.join('.')}`);
+    return;
+  }
+  throw new ErrorWithFixCommands(
+    `checkRtk is enabled but ${failure}\n` +
+      'Update rtk the way it was installed (https://www.rtk-ai.app/docs/getting-started/installation/), e.g.:',
+    [RTK_UPDATE_COMMAND],
+  );
 }
 
 // rtk stores its history DB, config, and cache under these XDG-style dirs.

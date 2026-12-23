@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LAUNCH_LOG_ENV, LAUNCH_LOG_PLUGIN_DIR, LAUNCH_LOG_PLUGIN_FILES, writeLaunchLogFile } from '../../launch-log.js';
 import { sandboxHome } from './sandbox-home.js';
-import { requireOk, runCommand } from './sbx-cli.js';
+import { copyIntoSandbox, requireOk, runCommand } from './sbx-cli.js';
 import { ok } from './stage-log.js';
 
 // The launch-log mod (src/launch-log-plugin) runs inside the sandbox's Claude
@@ -41,20 +41,20 @@ export async function installLaunchLogPlugin(sandboxName: string): Promise<void>
   ok(`launch-log mod installed in ${pluginDir}`);
 }
 
-/** Pushes every line logged so far into the sandbox; lines after this stay in the terminal only. */
+/** Pushes every line logged so far into the sandbox, where the mod marks the file as shown; lines after this stay in the terminal only. */
 export async function pushLaunchLog(sandboxName: string): Promise<void> {
   const { logPath } = await sandboxLaunchLogPaths(sandboxName);
   const tmpDir = mkdtempSync(join(tmpdir(), 'safe-agent-cli-launch-log-'));
   try {
     const local = join(tmpDir, 'launch-log.json');
     writeLaunchLogFile(local);
-    requireOk(await runCommand(['sbx', 'cp', local, `${sandboxName}:${logPath}`]), 'copying the launch log into the sandbox');
+    await copyIntoSandbox(sandboxName, local, logPath);
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 
-/** The `sbx run -e` arguments that point the sandbox's Claude at the mod and the log. */
-export function launchLogEnvArgs({ pluginDir, logPath }: SandboxLaunchLog): string[] {
-  return ['-e', `CLAUDE_CODE_PLUGIN_DIRS=${pluginDir}`, '-e', `${LAUNCH_LOG_ENV}=${logPath}`];
+/** The `sbx run -e` arguments that point the sandbox's Claude at the mod, `otherPluginDirs` and the log. */
+export function launchLogEnvArgs({ pluginDir, logPath }: SandboxLaunchLog, otherPluginDirs: readonly string[] = []): string[] {
+  return ['-e', `CLAUDE_CODE_PLUGIN_DIRS=${[pluginDir, ...otherPluginDirs].join(':')}`, '-e', `${LAUNCH_LOG_ENV}=${logPath}`];
 }

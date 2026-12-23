@@ -5,12 +5,12 @@ import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import chalk from 'chalk';
 import {
-  copyFixCommandsToClipboard,
   ErrorWithFixCommands,
   fixCommandsLogged,
   launchLogEntries,
   log,
   logFatal,
+  offerToCopyFixCommands,
   plainLines,
   resetLaunchLog,
   serializeLaunchLog,
@@ -110,12 +110,12 @@ describe('fix commands', () => {
     expect(fixCommandsLogged()).toEqual(['git remote set-head origin --auto']);
   });
 
-  test('copies them one per line and says so', () => {
+  test('asks, then copies them one per line and says so', () => {
     const copied: string[] = [];
     const out = quietly(() => {
       log('error', 'sudo chmod 0755 /a', { command: true });
       log('error', 'sudo rm /b', { command: true });
-      copyFixCommandsToClipboard((text) => {
+      offerToCopyFixCommands(() => true, (text) => {
         copied.push(text);
         return { ok: true, tool: 'xclip' };
       });
@@ -127,18 +127,39 @@ describe('fix commands', () => {
   test('says why it could not copy', () => {
     const out = quietly(() => {
       log('error', 'rtk init -g', { command: true });
-      copyFixCommandsToClipboard(() => ({ ok: false, reason: 'xclip exited with 1' }));
+      offerToCopyFixCommands(() => true, () => ({ ok: false, reason: 'xclip exited with 1' }));
     });
     expect(out.at(-1)).toBe('WARNING: could not copy the command above to the clipboard: xclip exited with 1\n');
   });
 
-  test('copies nothing without commands', () => {
+  test('asks nothing and copies nothing without commands', () => {
     let called = false;
-    quietly(() => copyFixCommandsToClipboard(() => {
+    quietly(() => offerToCopyFixCommands(() => {
+      called = true;
+      return true;
+    }, () => {
       called = true;
       return { ok: true, tool: 'xclip' };
     }));
     expect(called).toBe(false);
+  });
+
+  test('copies nothing when declined', () => {
+    const questions: string[] = [];
+    let copied = false;
+    const out = quietly(() => {
+      log('error', 'rtk init -g', { command: true });
+      offerToCopyFixCommands((question) => {
+        questions.push(question);
+        return false;
+      }, () => {
+        copied = true;
+        return { ok: true, tool: 'xclip' };
+      });
+    });
+    expect(questions).toEqual(['Copy the command above to the clipboard?']);
+    expect(copied).toBe(false);
+    expect(out).toEqual(['ERROR: rtk init -g\n']);
   });
 
   test('logFatal logs an error and the commands it carries', () => {

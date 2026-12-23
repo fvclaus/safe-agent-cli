@@ -8,6 +8,7 @@ import { ensureDefaultModel } from '../default-model.js';
 import { resolveForeignGeneratedClaudeMds } from '../generated-claude-md-check.js';
 import { gitDir, gitRepoDetectedMessage } from '../git-remote.js';
 import { ErrorWithFixCommands, LAUNCH_LOG_PLUGIN_NAME, type Log } from '../launch-log.js';
+import { verifyRtkVersion } from '../rtk.js';
 import { loadUserSettings, type UserSettings } from '../user-settings.js';
 import {
   cloneLocalFiles,
@@ -17,6 +18,7 @@ import {
   uncommittedPaths,
 } from './clone-mode.js';
 import { isGithubConfiguredGlobally } from './github-secret.js';
+import { hostRtk, logHostRtk, type HostRtk } from './rtk-sbx.js';
 import { checkSkillStore } from './skill-store-drift.js';
 import { resolveSymlinkCopyPlan, uncopyableReason } from './symlink-copies.js';
 import type { SymlinkCandidate } from './symlink-scan.js';
@@ -36,6 +38,8 @@ export interface HostStepsResult {
    */
   copyPaths: string[];
   userSettings: UserSettings;
+  /** Whether rtk goes into the sandbox — see rtk-sbx.ts. */
+  rtk: HostRtk;
 }
 
 export interface HostStepsOptions {
@@ -85,6 +89,9 @@ export async function runHostSteps(options: HostStepsOptions): Promise<HostSteps
   });
   const userSettings = loadUserSettings();
   ensureDefaultModel(userSettings.defaultClaudeModel, log, workDir);
+  if (userSettings.checkRtk) verifyRtkVersion(log);
+  const rtk = hostRtk();
+  logHostRtk(rtk, log);
 
   // Project symlinks whose target lives outside the project dir (e.g. `.env`
   // -> a real secrets file under $HOME) dangle inside sbx, since only the
@@ -119,12 +126,11 @@ export async function runHostSteps(options: HostStepsOptions): Promise<HostSteps
 
   if (userSettings.claudeFragmentsDir) {
     const dir = expandHome(userSettings.claudeFragmentsDir, homedir());
-    // gcp is not wired up for sbx, and rtk is not installed in sbx sandboxes,
-    // so fragments scoped to either never match here.
+    // gcp is not wired up for sbx, so fragments scoped to it never match here.
     const result = generateClaudeLocalMd(
       dir,
       workDir,
-      { isolation: 'sbx', github, githubMasked: false, gcp: false, rtk: false },
+      { isolation: 'sbx', github, githubMasked: false, gcp: false, rtk: rtk.kind === 'ready' },
       symlinkCopyPaths,
     );
     log('ok', `generated CLAUDE.local.md from ${formatGenerateSummary(result, dir)}`);
@@ -142,7 +148,7 @@ export async function runHostSteps(options: HostStepsOptions): Promise<HostSteps
   for (const w of store.warnings) log('warning', w);
   if (store.warnings.length === 0) log('ok', 'sbx skill store matches ~/.claude/skills');
 
-  return { github, copies: symlinkPlan.copies, copyPaths, userSettings };
+  return { github, copies: symlinkPlan.copies, copyPaths, userSettings, rtk };
 }
 
 /** Stops the launch when a file to copy is one sbx cannot copy in. */
