@@ -48,7 +48,7 @@ interface Fake {
   setState: (state: string) => void;
 }
 
-/** An `sbx` on PATH whose sandbox runs `node` as this Bun, with a history.db of its own at `boxDb`. */
+/** An `sbx` on PATH whose sandbox is the host, `node` included, with a history.db of its own at `boxDb`. */
 async function withSandbox(body: (fake: Fake) => Promise<void>): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), 'rtk-gain-test-'));
   const path = process.env['PATH'];
@@ -65,7 +65,7 @@ echo "$1" >> '${dir}/calls'
 case "$1" in
   inspect) cat '${dir}/state.json' ;;
   exec) [ -e '${dir}/hang' ] && exec sleep 30
-        shift 3; XDG_DATA_HOME='${dir}/box' RTK_DB_PATH= exec '${process.execPath}' "$@" ;;
+        shift 2; XDG_DATA_HOME='${dir}/box' RTK_DB_PATH= exec "$@" ;;
 esac
 `,
     );
