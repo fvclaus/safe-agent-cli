@@ -2,11 +2,10 @@ import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Log } from '../launch-log.js';
 import { installedRtkVersionFailure, isRtkHookInstalled } from '../rtk.js';
-import { requireOk, runCommand } from './lifecycle/sbx-cli.js';
+import { copyIntoSandbox, requireOk, runCommand } from './lifecycle/sbx-cli.js';
 
 // rtk in an sbx sandbox, for both sbx launch paths. A host whose
 // ~/.claude/settings.json runs the rtk hook gets rtk in its sandboxes too:
@@ -17,9 +16,8 @@ import { requireOk, runCommand } from './lifecycle/sbx-cli.js';
 // lists it, running that binary by its path. The host's own hook command is
 // not copied: it may run a wrapper script that does not exist in the sandbox.
 
-/** The plugin's files, shipped in this repo; bin/rtk is added in the sandbox. */
-const RTK_PLUGIN_DIR = fileURLToPath(new URL('../rtk-plugin', import.meta.url));
-const RTK_PLUGIN_FILES = ['.claude-plugin/plugin.json'] as const;
+/** The plugin's only file in this repo; bin/rtk is added in the sandbox. */
+const RTK_PLUGIN_MANIFEST = fileURLToPath(new URL('../rtk-plugin/.claude-plugin/plugin.json', import.meta.url));
 
 /**
  * The environment of a session with the plugin. rtk looks for its hook in settings.json only, and without one it
@@ -35,6 +33,11 @@ const SANDBOX_RTK_BINARY = `${SANDBOX_RTK_PLUGIN_DIR}/bin/rtk`;
 /** The settings.json hook command that runs the plugin's rtk, installed in `pluginDir`. */
 export function rtkHookCommand(pluginDir: string): string {
   return `"${pluginDir}/bin/rtk" hook claude`;
+}
+
+/** The settings.json PreToolUse group whose hook runs `command`. */
+export function rtkHookGroup(command: string): { matcher: string; hooks: { type: string; command: string }[] } {
+  return { matcher: 'Bash', hooks: [{ type: 'command', command }] };
 }
 
 function isOwnRtkHandler(handler: unknown): boolean {
@@ -60,7 +63,7 @@ export function withRtkHook(settings: Record<string, unknown>, command: string |
     const rest = handlers.filter((h) => !isOwnRtkHandler(h));
     return rest.length > 0 ? [{ ...(group as Record<string, unknown>), hooks: rest }] : [];
   });
-  if (command !== undefined) kept.push({ matcher: 'Bash', hooks: [{ type: 'command', command }] });
+  if (command !== undefined) kept.push(rtkHookGroup(command));
   if (kept.length > 0) hooks['PreToolUse'] = kept;
   else delete hooks['PreToolUse'];
   const next: Record<string, unknown> = { ...settings, hooks };
@@ -100,10 +103,26 @@ function sha256(path: string): string {
 }
 
 /**
+ * Brings the plugin in $1 up to date with the plugin.json on stdin, then prints what is known of its bin/rtk: the
+ * sha256 line and, when it runs, its version. hooks/ held a copy of the hook, which would run it a second time.
+ */
+const PREPARE_SCRIPT = `
+set -e
+rm -rf "$1/hooks"
+mkdir -p "$1/.claude-plugin" "$1/bin"
+cat > "$1/.claude-plugin/plugin.json.new"
+mv -f "$1/.claude-plugin/plugin.json.new" "$1/.claude-plugin/plugin.json"
+if [ -f "$1/bin/rtk" ]; then
+  sha256sum < "$1/bin/rtk" || exit 0
+  "$1/bin/rtk" --version || exit 0
+fi
+`;
+
+/**
  * Puts the rtk plugin, with the host's `binary` as bin/rtk, into the sandbox's home and returns the plugin's
- * folder there, for CLAUDE_CODE_PLUGIN_DIRS and rtkHookCommand. The binary is copied only when it differs from the sandbox's copy.
- * Returns undefined with a warning when the binary does not run in the sandbox (e.g. built for another OS or
- * CPU); a failed copy throws.
+ * folder there, for CLAUDE_CODE_PLUGIN_DIRS and rtkHookCommand. The binary is copied only when it differs from the
+ * sandbox's copy, so a launch that finds it current costs one sbx call. Returns undefined with a warning when the
+ * binary does not run in the sandbox (e.g. built for another OS or CPU); a failed copy throws.
  */
 export async function installRtkPlugin(
   sandboxName: string,
@@ -112,71 +131,26 @@ export async function installRtkPlugin(
   log: Log,
 ): Promise<string | undefined> {
   const dir = `${sandboxHome}/${SANDBOX_RTK_PLUGIN_DIR}`;
-  const sandboxBinary = `${dir}/bin/rtk`;
-  // hooks/ held the plugin's own copy of the hook, which would now run it twice.
-  requireOk(
-    await runCommand(['sbx', 'exec', sandboxName, 'sh', '-c', 'rm -rf "$1/hooks" && mkdir -p "$1/.claude-plugin" "$1/bin"', 'sh', dir]),
-    'preparing the rtk plugin folder in the sandbox',
-  );
-  await Promise.all(
-    RTK_PLUGIN_FILES.map(async (file) =>
-      requireOk(
-        await runCommand(['sbx', 'cp', join(RTK_PLUGIN_DIR, file), `${sandboxName}:${dir}/${file}`]),
-        `copying the rtk plugin's ${file} into the sandbox`,
-      ),
-    ),
-  );
+  const prepared = await runCommand(['sbx', 'exec', '-i', sandboxName, 'sh', '-c', PREPARE_SCRIPT, 'sh', dir], {
+    input: readFileSync(RTK_PLUGIN_MANIFEST, 'utf8'),
+  });
+  requireOk(prepared, 'preparing the rtk plugin in the sandbox');
+  const [hashLine = '', ...versionLines] = prepared.stdout.split('\n');
+  let version = versionLines.join('\n').trim();
+  let failure = prepared.stderr.trim();
 
-  // `sbx cp` keeps the host file's owner and mode: the copy is executable, and the sandbox user, who does not
-  // own it, could not chmod it anyway.
-  const present = await runCommand(['sbx', 'exec', sandboxName, 'sha256sum', sandboxBinary]);
-  if (present.exitCode !== 0 || present.stdout.split(/\s/)[0] !== sha256(binary)) {
-    requireOk(await runCommand(['sbx', 'cp', binary, `${sandboxName}:${sandboxBinary}`]), `copying ${binary} into the sandbox`);
+  if (hashLine.split(/\s/)[0] !== sha256(binary)) {
+    const sandboxBinary = `${dir}/bin/rtk`;
+    await copyIntoSandbox(sandboxName, binary, sandboxBinary);
+    const run = await runCommand(['sbx', 'exec', sandboxName, sandboxBinary, '--version']);
+    version = run.exitCode === 0 ? run.stdout.trim() : '';
+    failure = run.stderr.trim() || `exit code ${run.exitCode}`;
   }
 
-  const version = await runCommand(['sbx', 'exec', sandboxName, sandboxBinary, '--version']);
-  if (version.exitCode !== 0) {
-    log(
-      'warning',
-      `rtk: ${binary} does not run in the sandbox, which gets no rtk: ${version.stderr.trim() || `exit code ${version.exitCode}`}`,
-    );
+  if (version === '') {
+    log('warning', `rtk: ${binary} does not run in the sandbox, which gets no rtk: ${failure || 'it prints no version'}`);
     return undefined;
   }
-  log('ok', `rtk: ${version.stdout.trim()} installed in ${dir}`);
+  log('ok', `rtk: ${version} installed in ${dir}`);
   return dir;
-}
-
-/**
- * Writes the rtk hook running `command` into the sandbox's ~/.claude/settings.json, or removes ours when `command`
- * is undefined; leaves the file alone when that changes nothing. A settings.json that is not valid JSON is left
- * alone with a warning.
- */
-export async function syncRtkHook(
-  sandboxName: string,
-  sandboxHome: string,
-  command: string | undefined,
-  log: Log,
-): Promise<void> {
-  const path = `${sandboxHome}/.claude/settings.json`;
-  const read = await runCommand(['sbx', 'exec', sandboxName, 'sh', '-c', 'cat "$1" 2>/dev/null || true', 'sh', path]);
-  requireOk(read, "reading the sandbox's settings.json");
-  let existing: Record<string, unknown> = {};
-  if (read.stdout.trim() !== '') {
-    try {
-      const parsed: unknown = JSON.parse(read.stdout);
-      if (typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)) existing = parsed as Record<string, unknown>;
-    } catch (e) {
-      log('warning', `rtk: ${path} is not valid JSON, so the rtk hook is not written: ${e instanceof Error ? e.message : String(e)}`);
-      return;
-    }
-  }
-  const next = withRtkHook(existing, command);
-  if (JSON.stringify(next) === JSON.stringify(existing)) return;
-  requireOk(
-    await runCommand(['sbx', 'exec', '-i', sandboxName, 'sh', '-c', 'cat > "$1"', 'sh', path], {
-      input: `${JSON.stringify(next, null, 2)}\n`,
-    }),
-    "writing the rtk hook into the sandbox's settings.json",
-  );
-  log('ok', command === undefined ? `rtk: removed the rtk hook from ${path}` : `rtk: PreToolUse hook written to ${path}`);
 }

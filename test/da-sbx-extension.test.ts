@@ -103,7 +103,7 @@ async function withFakeSbx<T>(body: (fake: { rtk: string; calls: () => { args: s
         `n=$(ls '${dir}/calls' | wc -l)\n` +
         `printf '%s\\n' "$@" > '${dir}/calls/'$n.args\n` +
         `cat > '${dir}/calls/'$n.stdin\n` +
-        'case "$*" in *sha256sum*) exit 1;; *"bin/rtk --version") echo "rtk 1.4.0";; esac\n',
+        'case "$*" in *"bin/rtk --version") echo "rtk 1.4.0";; esac\n',
     );
     chmodSync(join(dir, 'sbx'), 0o755);
     mkdirSync(join(dir, 'calls'));
@@ -146,17 +146,17 @@ describe('sandboxSetup', () => {
     });
   });
 
-  test("installs the rtk plugin with the host's binary and loads it after the mod", async () => {
+  test("installs the rtk plugin with the host's binary, loads it after the mod and returns its hook", async () => {
     await withFakeSbx(async ({ rtk, calls }) => {
       const lines: string[] = [];
       expect(await setUpSandbox(context(lines), { kind: 'ready', binary: rtk })).toEqual({
-        settings: { env: { CLAUDE_CODE_PLUGIN_DIRS: `${LAUNCH_LOG_PLUGIN_DIR}:${PLUGIN}`, RTK_SUPPRESS_HOOK_WARNING: '1' } },
+        settings: {
+          env: { CLAUDE_CODE_PLUGIN_DIRS: `${LAUNCH_LOG_PLUGIN_DIR}:${PLUGIN}`, RTK_SUPPRESS_HOOK_WARNING: '1' },
+          hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `"${PLUGIN}/bin/rtk" hook claude` }] }] },
+        },
       });
       const args = calls().map((c) => c.args.join(' '));
-      expect(args[0]).toStartWith('exec sb sh -c rm -rf "$1/hooks"');
-      expect(args[0]).toEndWith(`sh ${PLUGIN}`);
       expect(args).toContain(`cp ${rtk} sb:${PLUGIN}/bin/rtk`);
-      expect(args.some((a) => a.startsWith('cp ') && a.endsWith(`sb:${PLUGIN}/.claude-plugin/plugin.json`))).toBe(true);
       expect(lines).toContain(`OK: rtk: rtk 1.4.0 installed in ${PLUGIN}`);
     });
   });
@@ -168,29 +168,17 @@ test('the module satisfies the Extension contract', () => {
 });
 
 describe('beforeLaunch', () => {
-  test("writes claude-sbx's launch log where the mod reads it, and no rtk hook without rtk", async () => {
+  test("writes claude-sbx's launch log where the mod reads it, and nothing else", async () => {
     await withFakeSbx(async ({ calls }) => {
-      await setUpSandbox(context(), { kind: 'off' });
       await beforeLaunch(context());
       const all = calls();
-      expect(all.map((c) => c.args.slice(0, 3))).toEqual([['exec', 'sb', 'sh'], ['exec', '-i', 'sb']]);
+      expect(all.map((c) => c.args.slice(0, 3))).toEqual([['exec', '-i', 'sb']]);
       const write = all.at(-1)!;
       expect(write.args).toContain('/home/agent/.claude/safe-agent-cli/launch-log.json');
       expect(JSON.parse(write.stdin)).toEqual({
         version: 1,
         consumed: false,
         entries: [{ level: 'ok', text: 'OK: [prepare] fine' }],
-      });
-    });
-  });
-
-  test("writes the rtk hook into the sandbox's settings.json after sandboxSetup installed rtk", async () => {
-    await withFakeSbx(async ({ rtk, calls }) => {
-      await setUpSandbox(context(), { kind: 'ready', binary: rtk });
-      await beforeLaunch(context());
-      const settingsWrite = calls().find((c) => c.args.includes('/home/agent/.claude/settings.json') && c.args.includes('-i'));
-      expect(JSON.parse(settingsWrite!.stdin)).toEqual({
-        hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `"${PLUGIN}/bin/rtk" hook claude` }] }] },
       });
     });
   });

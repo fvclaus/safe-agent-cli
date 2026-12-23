@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { type HookRegistration, withNotifyHooks } from '../../notify/hooks.js';
 import { withRtkHook } from '../rtk-sbx.js';
 import { sandboxHome } from './sandbox-home.js';
-import { runCommand } from './sbx-cli.js';
+import { copyIntoSandbox, runCommand } from './sbx-cli.js';
 import { info, ok, warn } from './stage-log.js';
 
 // The settings.json keys that mean the same in a container. Permission rules
@@ -127,12 +127,12 @@ export function planHostSettings(plan: SettingsPlan, hostSettings: Record<string
  */
 export async function commitSandboxSettings(sandboxName: string, plan: SettingsPlan): Promise<void> {
   const home = await sandboxHome(sandboxName);
-  const remote = `${sandboxName}:${home}/.claude/settings.json`;
+  const remote = `${home}/.claude/settings.json`;
   const tmpDir = mkdtempSync(join(tmpdir(), 'safe-agent-cli-settings-'));
   const local = join(tmpDir, 'settings.json');
   try {
     // A sandbox that never ran Claude has no settings.json: an empty start.
-    const pull = await runCommand(['sbx', 'cp', remote, local]);
+    const pull = await runCommand(['sbx', 'cp', `${sandboxName}:${remote}`, local]);
     let existing: Record<string, unknown> = {};
     if (pull.exitCode === 0 && existsSync(local)) {
       try {
@@ -149,9 +149,10 @@ export async function commitSandboxSettings(sandboxName: string, plan: SettingsP
       return;
     }
     writeFileSync(local, `${JSON.stringify(next, null, 2)}\n`);
-    const push = await runCommand(['sbx', 'cp', local, remote]);
-    if (push.exitCode !== 0) {
-      warn(`could not write the sandbox's settings.json (plugins may stay inactive, notifications off): ${push.stderr.trim()}`);
+    try {
+      await copyIntoSandbox(sandboxName, local, remote);
+    } catch (e) {
+      warn(`could not write the sandbox's settings.json (plugins may stay inactive, notifications off): ${e instanceof Error ? e.message : String(e)}`);
       return;
     }
     const parts = [

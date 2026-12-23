@@ -24,6 +24,8 @@ export function runCommand(cmd: readonly string[], options: { input?: string } =
     child.stderr?.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk));
     child.on('error', (e) => resolve({ exitCode: 127, stdout, stderr: `${program}: ${e.message}` }));
     child.on('close', (code, signal) => resolve({ exitCode: code ?? (signal ? 128 : 1), stdout, stderr }));
+    // A program that exits without reading its input breaks the pipe; its exit code tells what happened.
+    child.stdin?.on('error', () => {});
     if (options.input !== undefined) child.stdin?.end(options.input);
   });
 }
@@ -40,6 +42,22 @@ export async function runOrThrow(cmd: readonly string[], what: string): Promise<
   const result = await runCommand(cmd);
   requireOk(result, what);
   return result.stdout;
+}
+
+/**
+ * Copies the host file to `dest` in the sandbox, whose folder must exist, and hands it to the sandbox user. `sbx cp`
+ * keeps the host's uid and mode, so without that a user with another uid could neither write to the copy nor, when
+ * only its owner may, read it.
+ */
+export async function copyIntoSandbox(sandboxName: string, hostPath: string, dest: string): Promise<void> {
+  requireOk(
+    await runCommand(['sbx', 'cp', hostPath, `${sandboxName}:${dest}`]),
+    `copying ${hostPath} into sandbox ${sandboxName}`,
+  );
+  requireOk(
+    await runCommand(['sbx', 'exec', sandboxName, 'sh', '-c', '[ -O "$1" ] || sudo chown "$(id -u):$(id -g)" "$1"', 'sh', dest]),
+    `handing ${dest} to the user of sandbox ${sandboxName}`,
+  );
 }
 
 /** Runs `cmd` attached to the terminal and returns its exit code. */

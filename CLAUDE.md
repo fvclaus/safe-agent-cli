@@ -116,15 +116,15 @@ in `~/.config/safe-agent-cli/settings.json`.
 rtk (`src/sbx/rtk-sbx.ts`): a host whose `~/.claude/settings.json` runs the rtk hook gets rtk in the sandbox, when
 its `rtk` is on PATH and at least 1.2.0 (otherwise a `WARNING:` and no rtk). The plugin `src/rtk-plugin` goes into
 the sandbox's `~/.claude/safe-agent-cli/rtk-plugin/` with the host's binary as `bin/rtk` (copied when its sha256
-differs; `sbx cp` keeps the host's owner and mode, so it is executable but cannot be chmod-ed there). Claude Code
+differs; when it does not, the whole step is one `sbx exec`). Claude Code
 puts the plugin's `bin/` on the Bash tool's PATH, where the rewritten `rtk …` commands find it; the plugin is
 loaded through `CLAUDE_CODE_PLUGIN_DIRS`, after the launch-log mod. The hook itself, `"<plugin>/bin/rtk" hook
-claude`, goes into the sandbox's `~/.claude/settings.json` (`withRtkHook`, which also removes it when rtk stays
+claude`, goes into the sandbox's `~/.claude/settings.json` (and out of it again when rtk stays
 out), where `/hooks` lists it; the host's own hook command is not used (it may run a wrapper the sandbox lacks). A
 binary that does not run there (`rtk --version` fails, e.g. another OS) is a `WARNING:` and neither plugin nor hook
 is set up. rtk would still print "No hook installed" into rewritten commands' output, so such sessions get
 `RTK_SUPPRESS_HOOK_WARNING=1`. `sbx-claude-code` installs the plugin in its setup stage and writes the hook at
-commit; the extension installs it in `sandboxSetup` and writes the hook in `beforeLaunch`.
+commit (`withRtkHook`); the extension installs it in `sandboxSetup` and returns the hook in that point's settings.
 
 Skills reach the sandbox through sbx's own machine-wide skill store (filled by `sbx skills import`, shared by
 every sandbox), never through a copy by this tool. Each launch compares the store (path from `sbx skills ls
@@ -146,10 +146,12 @@ and starts Claude with `sbx run -w <project root>`. It loads the module named by
   clone mode, the shared `~/.claude` folders, ...), so one a mount holds at its host path is left out and one
   mounted at another path stops the launch.
 - `sandboxSetup` installs the rtk plugin when rtk goes in (see "sbx host steps") and returns
-  `env.CLAUDE_CODE_PLUGIN_DIRS` (the mod's folder at its host path, then the rtk plugin's) for the sandbox's
-  settings.json; claude-sbx joins it after its own plugin folder. `claude-sbx shell` calls only this point and
-  ignores its settings.
-- `beforeLaunch` writes (or removes) the rtk hook in the sandbox's settings.json, then claude-sbx's launch log,
+  `env.CLAUDE_CODE_PLUGIN_DIRS` (the mod's folder at its host path, then the rtk plugin's) and the rtk hook for the
+  sandbox's settings.json. claude-sbx joins the folders after its own plugin folder, appends the hook to those
+  already there, once, and removes what an earlier launch returned and this one does not. Only claude-sbx writes
+  that file: it does so with `sbx cp`, which leaves it owned by the host's uid, so the sandbox user may not be able
+  to write to it. `claude-sbx shell` calls only this point and ignores its settings.
+- `beforeLaunch` writes claude-sbx's launch log,
   which holds the extension's lines too, to
   `~/.claude/safe-agent-cli/launch-log.json` in the sandbox, where the mod looks without
   `SAFE_AGENT_CLI_LAUNCH_LOG`. Lines go through claude-sbx's `log` (with their `OK:`/`SKIP:` label) and `warn`.
@@ -200,6 +202,9 @@ folder>`). Its lines carry `[stage/step]` after the level prefix (`src/sbx/lifec
   `enabledPlugins`, `extraKnownMarketplaces`, `model`, `effortLevel`, `statusLine` and `crossSessionInbound`
   into the sandbox's settings.json, installs the enabled plugins, copies `keybindings.json`, and runs
   `claude update` inside at most once per local calendar day (`--skip-update` skips it).
+- `sbx cp` keeps the host's uid and mode. A copy the sandbox user writes to, or whose host file may be readable by
+  its owner only, goes through `copyIntoSandbox` (`src/sbx/lifecycle/sbx-cli.ts`), which hands it to the sandbox user
+  with `sudo chown` unless it is already theirs.
 - Host listeners bind 127.0.0.1 on a block of three ports derived from the uid (`src/host-ports.ts`), so
   two accounts never collide: the cross-session messaging hub (`src/sbx/messaging/`, run by Bun as the hidden
   `__hub` subcommand, one per account, spokes run by the sandbox's `node`), PipeWire's PulseAudio TCP module
