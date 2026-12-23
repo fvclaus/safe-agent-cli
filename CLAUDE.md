@@ -219,9 +219,9 @@ folder>`). Its lines carry `[stage/step]` after the level prefix (`src/sbx/lifec
   a `WARNING:`).
 - Every launch adds `localhost` plus `sbxNetworkAllow` to sbx's machine-wide network policy, copies approved
   symlink targets (identical absolute path) and `sbxCopyFiles` (`~`-relative) in, copies the host's
-  `enabledPlugins`, `extraKnownMarketplaces`, `model`, `effortLevel`, `statusLine` and `crossSessionInbound`
-  into the sandbox's settings.json, installs the enabled plugins, copies `keybindings.json`, and runs
-  `claude update` inside at most once per local calendar day (`--skip-update` skips it).
+  `enabledPlugins`, `extraKnownMarketplaces`, `model`, `effortLevel`, `statusLine`, `crossSessionInbound`,
+  `outputStyle`, `autoMemoryEnabled` and `tui` into the sandbox's settings.json, installs the enabled plugins,
+  copies `keybindings.json`, and runs `claude update` inside at most once per local calendar day (`--skip-update` skips it).
 - `sbx cp` keeps the host's uid and mode. A copy the sandbox user writes to, or whose host file may be readable by
   its owner only, goes through `copyIntoSandbox` (`src/sbx/lifecycle/sbx-cli.ts`), which hands it to the sandbox user
   with `sudo chown` unless it is already theirs.

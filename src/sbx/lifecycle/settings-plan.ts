@@ -12,7 +12,8 @@ import { info, ok, warn } from './stage-log.js';
 // (notifications, rtk). A statusLine command only works
 // when the files it runs exist in the sandbox (sbxCopyFiles puts them there).
 // crossSessionInbound decides whether messages from other sessions reach the
-// sandbox's Claude without approval.
+// sandbox's Claude without approval. The launch-log mod shows the log only in
+// the fullscreen renderer, which `tui` selects.
 const SETTINGS_PATCH_KEYS = [
   'enabledPlugins',
   'extraKnownMarketplaces',
@@ -20,6 +21,9 @@ const SETTINGS_PATCH_KEYS = [
   'effortLevel',
   'statusLine',
   'crossSessionInbound',
+  'outputStyle',
+  'autoMemoryEnabled',
+  'tui',
 ] as const;
 
 type SettingsPatchKey = (typeof SETTINGS_PATCH_KEYS)[number];

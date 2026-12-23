@@ -72,8 +72,9 @@ Every launch also:
   - adds localhost and sbxNetworkAllow to sbx's machine-wide network policy;
   - copies approved symlink targets and sbxCopyFiles into the sandbox;
   - copies the host's enabledPlugins, extraKnownMarketplaces, model,
-    effortLevel, statusLine and crossSessionInbound into the sandbox's
-    settings.json, installs the enabled plugins and copies keybindings.json;
+    effortLevel, statusLine, crossSessionInbound, outputStyle,
+    autoMemoryEnabled and tui into the sandbox's settings.json, installs the
+    enabled plugins and copies keybindings.json;
   - when the host's ~/.claude/settings.json runs the rtk hook, copies the
     host's rtk (1.2.0 or later) into the sandbox with its hook, and adds what
     it recorded there to the host's \`rtk gain\` (now and when Claude exits);
