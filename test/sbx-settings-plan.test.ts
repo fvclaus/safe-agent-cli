@@ -28,6 +28,13 @@ describe('buildSettingsPatch', () => {
   test('carries crossSessionInbound over, so the sandbox accepts messages like the host does', () => {
     expect(buildSettingsPatch({ crossSessionInbound: 'accept', permissions: {} }).patch).toEqual({ crossSessionInbound: 'accept' });
   });
+
+  test('carries outputStyle, autoMemoryEnabled and tui over, a false value included', () => {
+    const synced = { outputStyle: 'Concise', autoMemoryEnabled: false, tui: 'fullscreen' };
+    const { patch, applied } = buildSettingsPatch({ ...synced, autoCompactEnabled: true });
+    expect(patch).toEqual(synced);
+    expect(applied).toEqual(['outputStyle', 'autoMemoryEnabled', 'tui']);
+  });
 });
 
 describe('mergeSettingsPatch', () => {

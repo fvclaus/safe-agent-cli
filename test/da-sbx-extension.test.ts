@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ErrorWithFixCommands, LAUNCH_LOG_PLUGIN_DIR, LAUNCH_LOG_PLUGIN_FILES } from '../src/launch-log.js';
@@ -12,8 +12,8 @@ import {
   launchLogEntry,
   filesToCopy,
   launchLogPluginFiles,
-  sandboxSetup,
   type SandboxSetupContext,
+  setUpSandbox,
   withFixCommandsInMessage,
 } from '../src/sbx/da-sbx-extension.js';
 
@@ -91,10 +91,73 @@ describe('launchLogPluginFiles', () => {
   });
 });
 
+/** A fake `sbx` on PATH that records each call's arguments and stdin, and a fake host rtk; `body` runs with it. */
+async function withFakeSbx<T>(body: (fake: { rtk: string; calls: () => { args: string[]; stdin: string }[] }) => Promise<T>): Promise<T> {
+  const dir = mkdtempSync(join(tmpdir(), 'da-sbx-extension-test-'));
+  const path = process.env['PATH'];
+  try {
+    writeFileSync(join(dir, 'rtk'), '#!/bin/sh\necho "rtk 1.4.0"\n');
+    writeFileSync(
+      join(dir, 'sbx'),
+      '#!/bin/sh\n' +
+        `n=$(ls '${dir}/calls' | wc -l)\n` +
+        `printf '%s\\n' "$@" > '${dir}/calls/'$n.args\n` +
+        `cat > '${dir}/calls/'$n.stdin\n` +
+        'case "$*" in *"bin/rtk --version") echo "rtk 1.4.0";; esac\n',
+    );
+    chmodSync(join(dir, 'sbx'), 0o755);
+    mkdirSync(join(dir, 'calls'));
+    process.env['PATH'] = `${dir}:${path}`;
+    const calls = () =>
+      readdirSync(join(dir, 'calls'))
+        .filter((f) => f.endsWith('.args'))
+        .map((f) => Number(f.slice(0, -'.args'.length)))
+        .sort((x, y) => x - y)
+        .map((n) => ({
+          args: readFileSync(join(dir, 'calls', `${n}.args`), 'utf8').trimEnd().split('\n'),
+          stdin: readFileSync(join(dir, 'calls', `${n}.stdin`), 'utf8'),
+        }));
+    return await body({ rtk: join(dir, 'rtk'), calls });
+  } finally {
+    process.env['PATH'] = path;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const PLUGIN = '/home/agent/.claude/safe-agent-cli/rtk-plugin';
+
+function context(lines: string[] = []): SandboxSetupContext & BeforeLaunchContext {
+  return {
+    sandboxName: 'sb',
+    sandboxHome: '/home/agent',
+    launchLog: [{ level: 'info', text: '[prepare] OK: fine' }],
+    log: (m: string) => lines.push(m),
+    warn: (m: string) => lines.push(`WARN ${m}`),
+  } as SandboxSetupContext & BeforeLaunchContext;
+}
+
 describe('sandboxSetup', () => {
-  test('loads the mod through CLAUDE_CODE_PLUGIN_DIRS', async () => {
-    expect(await sandboxSetup({} as SandboxSetupContext)).toEqual({
-      settings: { env: { CLAUDE_CODE_PLUGIN_DIRS: LAUNCH_LOG_PLUGIN_DIR } },
+  test('loads only the mod when rtk stays out', async () => {
+    await withFakeSbx(async ({ calls }) => {
+      expect(await setUpSandbox(context(), { kind: 'off' })).toEqual({
+        settings: { env: { CLAUDE_CODE_PLUGIN_DIRS: LAUNCH_LOG_PLUGIN_DIR } },
+      });
+      expect(calls()).toEqual([]);
+    });
+  });
+
+  test("installs the rtk plugin with the host's binary, loads it after the mod and returns its hook", async () => {
+    await withFakeSbx(async ({ rtk, calls }) => {
+      const lines: string[] = [];
+      expect(await setUpSandbox(context(lines), { kind: 'ready', binary: rtk })).toEqual({
+        settings: {
+          env: { CLAUDE_CODE_PLUGIN_DIRS: `${LAUNCH_LOG_PLUGIN_DIR}:${PLUGIN}`, RTK_SUPPRESS_HOOK_WARNING: '1' },
+          hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: `"${PLUGIN}/bin/rtk" hook claude` }] }] },
+        },
+      });
+      const args = calls().map((c) => c.args.join(' '));
+      expect(args).toContain(`cp ${rtk} sb:${PLUGIN}/bin/rtk`);
+      expect(lines).toContain(`OK: rtk: rtk 1.4.0 installed in ${PLUGIN}`);
     });
   });
 });
@@ -105,33 +168,18 @@ test('the module satisfies the Extension contract', () => {
 });
 
 describe('beforeLaunch', () => {
-  async function run(): Promise<{ args: string; stdin: string }> {
-    const dir = mkdtempSync(join(tmpdir(), 'da-sbx-extension-test-'));
-    const path = process.env['PATH'];
-    try {
-      writeFileSync(join(dir, 'sbx'), `#!/bin/sh\nprintf '%s\\n' "$@" > '${dir}/args'\ncat > '${dir}/stdin'\n`);
-      chmodSync(join(dir, 'sbx'), 0o755);
-      process.env['PATH'] = `${dir}:${path}`;
-      await beforeLaunch({
-        sandboxName: 'sb',
-        sandboxHome: '/home/agent',
-        launchLog: [{ level: 'info', text: '[prepare] OK: fine' }],
-      } as BeforeLaunchContext);
-      return { args: readFileSync(join(dir, 'args'), 'utf8'), stdin: readFileSync(join(dir, 'stdin'), 'utf8') };
-    } finally {
-      process.env['PATH'] = path;
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
-
-  test("writes claude-sbx's launch log where the mod reads it", async () => {
-    const result = await run();
-    expect(result.args.split('\n').slice(0, 3)).toEqual(['exec', '-i', 'sb']);
-    expect(result.args).toContain('/home/agent/.claude/safe-agent-cli/launch-log.json');
-    expect(JSON.parse(result.stdin)).toEqual({
-      version: 1,
-      consumed: false,
-      entries: [{ level: 'ok', text: 'OK: [prepare] fine' }],
+  test("writes claude-sbx's launch log where the mod reads it, and nothing else", async () => {
+    await withFakeSbx(async ({ calls }) => {
+      await beforeLaunch(context());
+      const all = calls();
+      expect(all.map((c) => c.args.slice(0, 3))).toEqual([['exec', '-i', 'sb']]);
+      const write = all.at(-1)!;
+      expect(write.args).toContain('/home/agent/.claude/safe-agent-cli/launch-log.json');
+      expect(JSON.parse(write.stdin)).toEqual({
+        version: 1,
+        consumed: false,
+        entries: [{ level: 'ok', text: 'OK: [prepare] fine' }],
+      });
     });
   });
 });

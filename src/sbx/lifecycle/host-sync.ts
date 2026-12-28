@@ -4,7 +4,7 @@ import { localIsoTimestamp, updatedToday } from '../../claude-update.js';
 import { CLAUDE_SHARED_DIRS } from './mounts.js';
 import { readSandboxRecord, updateSandboxRecord } from './records.js';
 import { sandboxHome } from './sandbox-home.js';
-import { runCommand } from './sbx-cli.js';
+import { copyIntoSandbox, runCommand } from './sbx-cli.js';
 import { info, ok, skip, warn } from './stage-log.js';
 
 const LINK_SCRIPT = `
@@ -56,9 +56,10 @@ export async function applyKeybindings(sandboxName: string, home: string): Promi
     return;
   }
   const sandboxHomeDir = await sandboxHome(sandboxName);
-  const push = await runCommand(['sbx', 'cp', host.hostPath, `${sandboxName}:${sandboxHomeDir}/.claude/keybindings.json`]);
-  if (push.exitCode !== 0) {
-    warn(`could not copy keybindings.json into the sandbox: ${push.stderr.trim()}`);
+  try {
+    await copyIntoSandbox(sandboxName, host.hostPath, `${sandboxHomeDir}/.claude/keybindings.json`);
+  } catch (e) {
+    warn(`could not copy keybindings.json into the sandbox: ${e instanceof Error ? e.message : String(e)}`);
     return;
   }
   ok('copied keybindings.json');

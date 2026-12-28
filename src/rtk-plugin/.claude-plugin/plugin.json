@@ -1,0 +1,5 @@
+{
+  "name": "safe-agent-cli-rtk",
+  "version": "0.2.0",
+  "description": "Puts rtk on the Bash tool's PATH (bin/rtk, copied in per sandbox); its hook is in the sandbox's settings.json"
+}

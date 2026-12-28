@@ -12,7 +12,12 @@ import { ensureDefaultEffortLevel } from '../default-effort-level.js';
 import { mergeReadPaths, safeChainReadPaths } from '../safe-chain.js';
 import { loadUserSettings, type UserSettings } from '../user-settings.js';
 import { expandHome, formatGenerateSummary, generateClaudeLocalMd, type MatchContext } from '../claude-fragments.js';
-import { isRtkHookInstalled, missingRtkWritePaths, rtkInitializationFailures } from '../rtk.js';
+import {
+  isRtkHookInstalled,
+  missingRtkWritePaths,
+  rtkInitializationFailures,
+  verifyRtkVersion,
+} from '../rtk.js';
 import { resolveRealBwrap } from '../real-bwrap.js';
 import { bwrapStubDir, verifyBwrapStubOrExit } from '../bwrap-stub.js';
 import { hostPorts } from '../host-ports.js';
@@ -361,6 +366,7 @@ export const claudeCodeAdapter: AgentAdapter = {
     const settings = loadUserSettings();
     if (settings.checkRtk) {
       verifyRtkInitialized();
+      verifyRtkVersion(log);
       verifyRtkWriteAccess();
     }
     warnIfGlobalClaudeMdExists();
