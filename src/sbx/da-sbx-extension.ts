@@ -25,6 +25,11 @@ import { requireOk, runCommand } from './lifecycle/sbx-cli.js';
 // host steps would ask stops the launch, naming the fix: launch once from a
 // terminal in that folder.
 //
+// claude-sbx redraws its live progress on a timer, over anything else on the
+// terminal. Every question therefore runs inside ctx.prompt, which stops the
+// drawing and holds log lines back until the question is answered. A claude-sbx
+// without ctx.prompt draws over the question unless CLAUDE_SBX_PLAIN_LOG=1.
+//
 // rtk: when the host runs the rtk hook, sandboxSetup puts the rtk plugin with
 // the host's binary into the sandbox's home, loads it alongside the mod and
 // returns the hook for the sandbox's settings.json — see rtk-sbx.ts.
@@ -63,6 +68,8 @@ export interface ExtensionContext {
   log: (message: string) => void; // >> [<stage>/<step>] message
   warn: (message: string) => void; // !! [<stage>/<step>] WARNING: message (yellow)
   step: (name: string, body: () => Promise<void>) => Promise<void>;
+  /** Pauses the live progress and holds log lines back while `body` asks one question; missing in older versions. */
+  prompt?: <T>(body: () => Promise<T>) => Promise<T>;
 }
 
 interface RunningSandbox { sandboxHome: string }
@@ -179,6 +186,7 @@ export async function prepare(ctx: PrepareContext): Promise<PrepareResult> {
       workDir: ctx.projectRoot,
       interactive: ctx.interactive,
       stopWithoutTerminal: true,
+      ...(ctx.prompt !== undefined && { withTerminal: ctx.prompt }),
       clone: ctx.cloneMode,
     });
     return { copyFiles: filesToCopy([...copyPaths, ...launchLogPluginFiles()], ctx, log) };
