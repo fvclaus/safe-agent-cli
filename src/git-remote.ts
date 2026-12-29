@@ -39,3 +39,14 @@ export function parseGithubOwner(url: string): string | undefined {
   const match = url.match(/github\.com[/:]([\w.-]+)\//);
   return match?.[1];
 }
+
+export interface GithubRepo {
+  owner: string;
+  name: string;
+}
+
+/** The github.com repository a remote URL (https, ssh or git@github.com:) points at. */
+export function parseGithubRepo(url: string): GithubRepo | undefined {
+  const match = url.match(/(?:^|[@/.])github\.com(?::\d+)?[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/);
+  return match?.[1] !== undefined && match[2] !== undefined ? { owner: match[1], name: match[2] } : undefined;
+}

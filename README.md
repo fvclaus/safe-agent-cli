@@ -193,6 +193,26 @@ is unset or points at a different branch than the remote's default, worktrees
 silently get the wrong base, so the launcher checks it on every launch and
 aborts when it is wrong. Fix it with `git remote set-head origin --auto`.
 
+### Dangling worktrees
+
+When the repository is on GitHub and has other worktrees, every launch from a
+terminal (sbx launches included) lists those that are probably done: the branch
+was merged through a pull request, the branch was pushed once and no longer
+exists on GitHub, or the worktree has no branch. You choose which to delete,
+together with their local branches; nothing is checked at first, and what you
+keep is listed again next time.
+
+- Uncommitted changes and unmerged commits are shown in red. `a` (all) leaves
+  such worktrees out; Space checks them one by one.
+- Ignored files that go with a worktree (e.g. `.env`) are named.
+- A worktree that is locked, contains another worktree or has a running session
+  in it can't be chosen.
+- Never-pushed branches, branches with an open pull request and the default
+  branch are not listed.
+
+The check asks GitHub through `gh` and stops the launch when `gh` is missing,
+logged out or fails. sbx launches use the host's own `gh auth login`.
+
 ## The bwrap shim
 
 Claude Code sandboxes every Bash command with `bwrap` (bubblewrap), building the
@@ -331,6 +351,7 @@ same, so it can point you here when a mount looks wrong.
 - `src/sbx/rtk-sbx.ts`, `src/sbx/rtk-gain.ts` — rtk inside the sandbox, and its statistics added to the host's `rtk gain` when Claude exits and at the next launch. After `rtk gain --reset` on the host, the commands of sandboxes that still exist come back; `--by-rule`, `--by-pipeline`, `--by-method` and `--by-layer` count the host's commands only.
 - `src/sbx/da-sbx-extension.ts` — That preparation as an extension of the infrastructure repo's claude-sbx launcher.
 - `src/claude-fragments.ts`, `src/fragments/` — CLAUDE.local.md generation and the built-in fragments.
+- `src/worktrees/` — The list of dangling worktrees: what git and GitHub know about them, the prompt, and the deletion.
 - `src/user-settings.ts` — Strict parsing of `~/.config/safe-agent-cli/settings.json`.
 - `src/bin/git-sandboxed` — `GITHUB_TOKEN`-authenticated git wrapper for use inside the sandbox (symlinked at `bin/git-sandboxed` for local testing outside it).
 

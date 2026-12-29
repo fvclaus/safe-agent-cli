@@ -17,6 +17,7 @@ import { gitDir, gitRepoDetectedMessage, isGitRepo, missingMandatoryGithub } fro
 import { log, writeLaunchLogFile } from '../launch-log.js';
 import { acquireSessionLock, releaseSessionLock } from '../session-lock.js';
 import { resolveForeignGeneratedClaudeMds } from '../generated-claude-md-check.js';
+import { resolveDanglingWorktrees } from '../worktrees/dangling-worktrees.js';
 
 interface ProjectSelectorProps {
   projects: string[];
@@ -199,13 +200,6 @@ export interface AdapterFlag {
   help: string;
 }
 
-/** A boolean switch only one adapter understands, e.g. `--skip-settings-schema`. */
-export interface AdapterFlag {
-  name: string;
-  /** Lines are separated by '\n' and aligned under the first in --help. */
-  help: string;
-}
-
 export interface AgentAdapter {
   programName: string;
   brief: string;
@@ -356,6 +350,10 @@ export async function runSafeAgentCli(adapter: AgentAdapter): Promise<void> {
   });
 
   checkOriginHead();
+  await resolveDanglingWorktrees(process.cwd(), log, {
+    interactive: Boolean(process.stdin.isTTY),
+    env: credentialEnv,
+  });
   await checkSensitiveEnv(credentialEnv, log);
   await adapter.prepareLaunch?.(context);
 

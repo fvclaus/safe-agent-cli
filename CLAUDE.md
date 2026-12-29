@@ -44,6 +44,11 @@ MUST use **bun** for all package management and script execution. NEVER use npm,
   Every pre-launch status line goes through the shared `log`, which still prints to stderr and keeps a copy.
   The copy is written to a launch-log file that a Claude Code mod shows inside the session — see "Launch log"
   below.
+- [src/worktrees/](src/worktrees/)
+  Lists the repository's dangling worktrees on every launch and deletes the chosen ones — see "Dangling
+  worktrees" below.
+- [src/checklist.ts](src/checklist.ts)
+  Key handling of the checklist prompts (dangling worktrees, project symlinks).
 - [src/adapters/codex.ts](src/adapters/codex.ts)
   Owns Codex-specific launch args and config mapping.
 - [src/commands/claude-code.tsx](src/commands/claude-code.tsx), [src/commands/codex.tsx](src/commands/codex.tsx)
@@ -83,7 +88,8 @@ safety denies).
 Separate from `safe-claude-code`'s bwrap-based (`proxy`) isolation. Both sbx launch paths, `sbx-claude-code` and
 claude-sbx with the extension (below), prepare the project on the host first (`src/sbx/host-steps.ts`), with
 no sandbox, sandbox name or image, in this order: the check for `CLAUDE.local.md` files generated for other
-folders, settings validation, the GitHub check, `sandbox.enabled: false` (see `src/claude-sandbox-setting.ts`),
+folders, settings validation, the GitHub check, the dangling worktrees (see "Dangling worktrees"),
+`sandbox.enabled: false` (see `src/claude-sandbox-setting.ts`),
 `effortLevel` and `model` seeding (see "Project defaults"), with `checkRtk` the rtk minimum version check
 (`verifyRtkVersion` in `src/rtk.ts`), whether rtk goes into the sandbox (below), the symlink scan,
 `CLAUDE.local.md` generation (isolation `sbx`; `gcp` is false, since sbx sandboxes have none; `rtk` is whether rtk
@@ -335,6 +341,31 @@ main one and the main one don't flag each other. Hits are listed in a keyboard p
 that holds its folder's session lock, and the only ways out are `d` (delete them all, then launch) and abort
 (Esc/n/q/Ctrl+C); Enter does nothing. Without a terminal the launch stops with an `ERROR:` and an `rm` command.
 There is no skip option. Errors `find` reports (e.g. unreadable folders) are a `WARNING:`.
+
+## Dangling worktrees
+
+Every entrypoint runs `resolveDanglingWorktrees`
+([src/worktrees/dangling-worktrees.ts](src/worktrees/dangling-worktrees.ts)): the shared launcher after the
+GitHub setup, whose PAT `gh` uses, and the sbx host steps after the GitHub check, with the host's own `gh`
+login. It does nothing without a terminal, without a github.com `origin` or without a linked worktree besides
+the launch folder's own. There is no off switch. `gh` missing, logged out or failing is an `ERROR:`.
+
+- **Lookup** ([src/worktrees/github-lookup.ts](src/worktrees/github-lookup.ts)): GraphQL through `gh`, since git
+  sees neither squash merges nor, without a prune, deleted branches. Pull requests are looked up in `origin`'s
+  repository only, not in the parent of a fork.
+- **Listed**: a branch with a merged pull request that contains one of the branch's own (first-parent) commits,
+  unless GitHub still has the branch with other commits; a branch that has an upstream or a tracking ref on
+  `origin` but no longer exists on GitHub; every worktree on a detached `HEAD`. Not listed: never-pushed
+  branches, branches with an open pull request, the default branch.
+- **Losses**: uncommitted changes, and commits that are not in the default branch, the merged pull request, a
+  branch GitHub has at the commit we know, or a local branch that isn't listed itself. Such an entry is
+  `space-only`: `a` skips it. Ignored files are named but are no loss.
+- **In use** (`fixed`, can't be checked): locked, another worktree inside it, a running session per Claude Code's
+  registry `~/.claude/sessions/` ([src/claude-sessions.ts](src/claude-sessions.ts); the messaging hubs add the
+  sandboxes' sessions) or per our session lock. When every entry is in use, `SKIP:` lines replace the prompt.
+- **Deletion** checks each worktree again first and keeps one that changed or came into use, uses `--force` only
+  for uncommitted changes that were shown, then deletes the branch with `git branch -D`. A failure is a
+  `WARNING:`. Kept worktrees are not remembered.
 
 ## Claude update
 

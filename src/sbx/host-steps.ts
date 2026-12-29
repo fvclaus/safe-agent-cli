@@ -12,6 +12,8 @@ import { gitDir, gitRepoDetectedMessage } from '../git-remote.js';
 import { ErrorWithFixCommands, LAUNCH_LOG_PLUGIN_NAME, type Log } from '../launch-log.js';
 import { verifyRtkVersion } from '../rtk.js';
 import { loadUserSettings, type UserSettings } from '../user-settings.js';
+import { resolveDanglingWorktrees } from '../worktrees/dangling-worktrees.js';
+import { promptDanglingWorktrees } from '../worktrees/dangling-worktrees-prompt.js';
 import {
   cloneLocalFiles,
   gitTrackedPaths,
@@ -91,6 +93,9 @@ export async function runHostSteps(options: HostStepsOptions): Promise<HostSteps
       'sbx secret set github',
     ]);
   }
+  await resolveDanglingWorktrees(workDir, log, { interactive }, {
+    prompt: (root, worktrees) => withTerminal(() => promptDanglingWorktrees(root, worktrees)),
+  });
 
   ensureClaudeSandboxSetting(false, log, workDir);
   await ensureDefaultEffortLevel(log, {

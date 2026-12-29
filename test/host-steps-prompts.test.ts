@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync,mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GENERATED_CLAUDE_LOCAL_MD_MARKER } from '../src/claude-fragments.js';
@@ -45,8 +46,21 @@ describe('host-step prompts beside a live progress display', () => {
       for (const dir of [join(home, '.claude'), join(project, '.claude'), join(project, 'sub'), bin]) {
         mkdirSync(dir, { recursive: true });
       }
-      writeFileSync(join(bin, 'sbx'), '#!/bin/sh\nexit 0\n');
-      chmodSync(join(bin, 'sbx'), 0o755);
+      const executable = (name: string, script: string) => {
+        writeFileSync(join(bin, name), `#!/bin/sh\n${script}\n`);
+        chmodSync(join(bin, name), 0o755);
+      };
+      executable('sbx', 'exit 0');
+      executable('gh', `echo '{"data":{"repository":{"nameWithOwner":"acme/app","defaultBranchRef":{"name":"main"}}}}'`);
+      const git = (...args: string[]) => {
+        const identity = ['-c', 'user.name=t', '-c', 'user.email=t@example.com'];
+        const result = spawnSync('git', [...identity, ...args], { cwd: project, env: { ...process.env, HOME: home }, encoding: 'utf8' });
+        expect(result.status, result.stderr).toBe(0);
+      };
+      git('init', '-q', '-b', 'main');
+      git('remote', 'add', 'origin', 'https://github.com/acme/app.git');
+      git('commit', '-q', '--allow-empty', '-m', 'base');
+      git('worktree', 'add', '-q', '--detach', join(home, 'worktree'));
       writeFileSync(join(home, '.claude/settings.json'), '{"effortLevel":"high"}');
       writeFileSync(join(project, '.claude/settings.local.json'), '{"effortLevel":"low"}');
       writeFileSync(join(project, 'sub/CLAUDE.local.md'), GENERATED_CLAUDE_LOCAL_MD_MARKER);
@@ -57,6 +71,7 @@ describe('host-step prompts beside a live progress display', () => {
       // The last line of each prompt, and the key that answers it.
       const answers = [
         ['d delete all and launch', 'd'],
+        ['Enter delete checked and launch', '\r'],
         ['y update and launch', 'y'],
         ['Enter confirm', '\r'],
       ] as const;
@@ -96,9 +111,9 @@ describe('host-step prompts beside a live progress display', () => {
       const exitCode = await proc.exited;
       clearTimeout(timeout);
 
-      expect({ exitCode, answered }, output).toEqual({ exitCode: 0, answered: 3 });
+      expect({ exitCode, answered }, output).toEqual({ exitCode: 0, answered: 4 });
       const prompts = [...output.matchAll(/<pause>(.*?)<resume>/gs)].map((m) => m[1]!);
-      expect(prompts).toHaveLength(3);
+      expect(prompts).toHaveLength(4);
       prompts.forEach((prompt, i) => {
         expect(prompt).toContain(answers[i]![0]);
         expect(prompt).not.toContain('<board>');

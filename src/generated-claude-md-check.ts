@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
-import { dirname, join, relative, isAbsolute } from 'node:path';
+import { existsSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { GENERATED_CLAUDE_LOCAL_MD_MARKER } from './claude-fragments.js';
 import {
   promptForeignGeneratedClaudeMds,
@@ -9,7 +9,9 @@ import {
 } from './generated-claude-md-prompt.js';
 import { runningSessionPid } from './session-lock.js';
 import { ErrorWithFixCommands, type Log } from './launch-log.js';
+import { isWithin } from './paths.js';
 import { shellQuote } from './shell-quote.js';
+import { listWorktrees, type Worktrees } from './worktrees/git-worktrees.js';
 
 // Claude Code loads CLAUDE.local.md from the working directory and every
 // directory above it at launch, and from subdirectories once the agent touches
@@ -42,41 +44,6 @@ function isGenerated(path: string): boolean {
   }
 }
 
-function isWithin(path: string, dir: string): boolean {
-  const rel = relative(dir, path);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
-}
-
-function realpathOrSelf(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
-}
-
-function git(cwd: string, args: string[]): string | undefined {
-  const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
-  return result.status === 0 ? result.stdout : undefined;
-}
-
-interface Worktrees {
-  own: string;
-  all: string[];
-}
-
-/** The worktrees of `cwd`'s git repo per `git worktree list`, or undefined outside a repo. */
-function listWorktrees(cwd: string): Worktrees | undefined {
-  const toplevel = git(cwd, ['rev-parse', '--show-toplevel'])?.trim();
-  const porcelain = git(cwd, ['worktree', 'list', '--porcelain']);
-  if (!toplevel || porcelain === undefined) return undefined;
-  const all = porcelain
-    .split('\n')
-    .filter(line => line.startsWith('worktree '))
-    .map(line => realpathOrSelf(line.slice('worktree '.length)));
-  return { own: realpathOrSelf(toplevel), all };
-}
-
 /**
  * True when the deepest worktree containing `path` is a worktree other than
  * the launch folder's own one. "Deepest" matters because Claude Code places
@@ -85,7 +52,8 @@ function listWorktrees(cwd: string): Worktrees | undefined {
  */
 function isInOtherWorktree(path: string, worktrees: Worktrees | undefined): boolean {
   if (!worktrees) return false;
-  const containing = worktrees.all
+  const containing = [worktrees.main, ...worktrees.linked]
+    .map(wt => wt.path)
     .filter(wt => isWithin(path, wt))
     .sort((a, b) => b.length - a.length)[0];
   return containing !== undefined && containing !== worktrees.own;

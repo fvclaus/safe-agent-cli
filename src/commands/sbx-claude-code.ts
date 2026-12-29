@@ -55,9 +55,9 @@ current folder), creating and maintaining the sandbox itself.
   -- <claude args...>       Passed on to claude.
 
 On the host, before the sandbox: the generated CLAUDE.local.md check, settings
-validation, the GitHub check, sandbox.enabled: false, effortLevel/model
-seeding, the project symlink scan, CLAUDE.local.md generation and the skill
-store check.
+validation, the GitHub check, the list of dangling git worktrees (asks GitHub
+through the host's gh), sandbox.enabled: false, effortLevel/model seeding, the
+project symlink scan, CLAUDE.local.md generation and the skill store check.
 
 Sandbox: claude-<project folder>-<hash>, created from the first Dockerfile of
   <project>/sbx/Dockerfile, sbxDockerfile in ~/.config/safe-agent-cli/settings.json,

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { gitDir, gitRepoDetectedMessage, isGitRepo, missingMandatoryGithub } from '../src/git-remote.js';
+import { gitDir, gitRepoDetectedMessage, isGitRepo, missingMandatoryGithub, parseGithubRepo } from '../src/git-remote.js';
 
 function withCwd(run: () => void): void {
   const originalCwd = process.cwd();
@@ -88,5 +88,23 @@ describe('missingMandatoryGithub', () => {
   test('false when not in a git repo, regardless of GitHub integration', () => {
     expect(missingMandatoryGithub(false, false)).toBe(false);
     expect(missingMandatoryGithub(true, false)).toBe(false);
+  });
+});
+
+describe('parseGithubRepo', () => {
+  test.each([
+    'https://github.com/acme/app.js.git',
+    'https://github.com/acme/app.js',
+    'https://github.com/acme/app.js/',
+    'https://user@github.com/acme/app.js.git',
+    'git@github.com:acme/app.js.git',
+    'ssh://git@github.com/acme/app.js.git',
+    'ssh://git@ssh.github.com:443/acme/app.js.git',
+  ])('%s', (url) => {
+    expect(parseGithubRepo(url)).toEqual({ owner: 'acme', name: 'app.js' });
+  });
+
+  test.each(['', 'https://gitlab.com/acme/app.git', 'https://notgithub.com/acme/app.git', '/srv/git/app.git'])('not GitHub: %p', (url) => {
+    expect(parseGithubRepo(url)).toBeUndefined();
   });
 });

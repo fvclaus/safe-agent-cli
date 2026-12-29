@@ -9,7 +9,8 @@ import {
 } from './symlink-approvals.js';
 import { localStatePath } from '../local-state.js';
 import { scanForExternalSymlinks, type SymlinkCandidate } from './symlink-scan.js';
-import { promptSymlinkChecklist, type ChecklistOutcome } from './symlink-approval-prompt.js';
+import type { ChecklistOutcome } from '../checklist.js';
+import { promptSymlinkChecklist } from './symlink-approval-prompt.js';
 
 // Ties the scan (symlink-scan.ts) and the approval store (symlink-approvals.ts)
 // together into the files to copy into the sandbox. Each approved target is
