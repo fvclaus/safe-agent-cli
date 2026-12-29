@@ -101,7 +101,7 @@ prevent.
 | `notifyTimeoutSeconds` | number | `30` | Seconds a notification stays on screen; `0` keeps it until the session moves on. |
 | `notifyImmediate` | string[] | `[]` | `"permission"` and/or `"finished"`: notify at once when a permission prompt opens or Claude stops, instead of after Claude Code's own delay (about 6 s and 60 s). |
 | `notifyDebug` | boolean | `false` | The notification relay logs every hook payload, message text included, to `~/.local/state/safe-agent-cli/notify/notify-relay.log`. |
-| `sbxSymlinkScanExcludeDirs` | string[] | unset | Extra directory names both sbx entrypoints skip when scanning the project for symlinks pointing outside it, in addition to `node_modules`, `.git`, `dist`, `build`, `.next`, `target` and `vendor`. |
+| `sbxSymlinkScanExcludeDirs` | string[] | unset | Extra directory names both sbx launch paths skip when scanning the project for symlinks pointing outside it, in addition to `node_modules`, `.git`, `dist`, `build`, `.next`, `target` and `vendor`. |
 
 Example:
 
