@@ -9,7 +9,7 @@ paths:
   - "test/*sbx*.ts"
   - "test/rtk*.test.ts"
   - "test/symlink-*.test.ts"
-  - "test/{clone-mode,copy-into-sandbox,host-steps-prompts,project-root,skill-store-drift}.test.ts"
+  - "test/{clone-mode,copy-into-sandbox,host-steps-prompts,lavish-port,project-root,skill-store-drift}.test.ts"
 ---
 
 # sbx launches
@@ -88,6 +88,16 @@ followed, symlinks inside a skill skipped, of a skill both have the `~/.agents/s
 skills with `sbx skills import --force` as the fix; store-only skills are not reported. See
 `src/sbx/skill-store-drift.ts`.
 
+Lavish (`src/sbx/lavish-port.ts`): `lavish-axi` serves an agent's HTML pages from inside the sandbox, so both sbx launch
+paths publish one port per sandbox on the host's 127.0.0.1, with the same number on both sides. It is random within
+61000-61999 (above Linux's ephemeral ports and the blocks of `src/host-ports.ts`), recorded per sandbox name in
+`$XDG_STATE_HOME/safe-agent-cli/sbx/lavish/`, and kept: a recreated sandbox gets it back. One sbx lists as `inactive` in
+the running sandbox was taken by another program and is replaced. Claude gets `LAVISH_AXI_PORT`, `LAVISH_AXI_HOST` (the
+sandbox's own IP, read on every launch: Lavish listens on loopback only by default, where a published port does not
+arrive), `LAVISH_AXI_PUBLIC_URL` (links would name that IP otherwise), `LAVISH_AXI_NO_OPEN`, and the sandbox's
+`NO_PROXY`/`no_proxy` plus that IP (Lavish's CLI talks to its server there, which the sandbox's HTTP proxy refuses); the
+`shell` commands don't set them. A failure stops the launch. There is no authentication: every account on the host can reach the port.
+
 ## sbx launches through claude-sbx (`src/sbx/da-sbx-extension.ts`)
 
 claude-sbx, the sandbox launcher of the infrastructure repo, owns the sandbox (name, image, clone mode, mounts)
@@ -100,9 +110,9 @@ and starts Claude with `sbx run -w <project root>`. It loads the module named by
   identical path in the sandbox on every start. It refuses a file inside a mounted folder (the project outside
   clone mode, the shared `~/.claude` folders, ...), so one a mount holds at its host path is left out and one
   mounted at another path stops the launch.
-- `sandboxSetup` installs the rtk plugin when rtk goes in (see "sbx host steps") and returns
-  `env.CLAUDE_CODE_PLUGIN_DIRS` (the mod's folder at its host path, then the rtk plugin's) and the rtk hook for the
-  sandbox's settings.json. claude-sbx joins the folders after its own plugin folder, appends the hook to those
+- `sandboxSetup` publishes the Lavish port, installs the rtk plugin when rtk goes in (see "sbx host steps") and returns
+  the Lavish variables, `env.CLAUDE_CODE_PLUGIN_DIRS` (the mod's folder at its host path, then the rtk plugin's) and
+  the rtk hook for the sandbox's settings.json. claude-sbx joins the folders after its own plugin folder, appends the hook to those
   already there, once, and removes what an earlier launch returned and this one does not. Only claude-sbx writes
   that file: it does so with `sbx cp`, which leaves it owned by the host's uid, so the sandbox user may not be able
   to write to it. `claude-sbx shell` calls only this point and ignores its settings.

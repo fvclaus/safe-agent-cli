@@ -349,6 +349,7 @@ same, so it can point you here when a mount looks wrong.
 - `src/notify/` — Desktop notifications for `safe-claude-code` and `sbx-claude-code`: the hooks, and the relay that shows and dismisses them.
 - `src/sbx/host-steps.ts`, `src/sbx/` — Host-side preparation of an sbx launch (settings validation, `sandbox.enabled: false`, project defaults, symlink approvals turned into files to copy, fragments).
 - `src/sbx/rtk-sbx.ts`, `src/sbx/rtk-gain.ts` — rtk inside the sandbox, and its statistics added to the host's `rtk gain` when Claude exits and at the next launch. After `rtk gain --reset` on the host, the commands of sandboxes that still exist come back; `--by-rule`, `--by-pipeline`, `--by-method` and `--by-layer` count the host's commands only.
+- `src/sbx/lavish-port.ts` — Publishes one port per sandbox on `127.0.0.1` (random, 61000-61999, kept for that sandbox) for [Lavish](https://github.com/kunchenguid/lavish-axi), so the links it prints in a sandbox open in the host's browser. If that fails, the launch stops.
 - `src/sbx/da-sbx-extension.ts` — That preparation as an extension of the infrastructure repo's claude-sbx launcher.
 - `src/claude-fragments.ts`, `src/fragments/` — CLAUDE.local.md generation and the built-in fragments.
 - `src/worktrees/` — The list of dangling worktrees: what git and GitHub know about them, the prompt, and the deletion.

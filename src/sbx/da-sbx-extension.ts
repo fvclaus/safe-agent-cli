@@ -10,6 +10,7 @@ import {
   type Log,
 } from '../launch-log.js';
 import { runHostSteps } from './host-steps.js';
+import { ensureLavishPort } from './lavish-port.js';
 import { collectRtkGain } from './rtk-gain.js';
 import { hostRtk, installRtkPlugin, RTK_PLUGIN_ENV, rtkHookCommand, rtkHookGroup, type HostRtk } from './rtk-sbx.js';
 import { requireOk, runCommand } from './lifecycle/sbx-cli.js';
@@ -35,6 +36,9 @@ import { requireOk, runCommand } from './lifecycle/sbx-cli.js';
 // returns the hook for the sandbox's settings.json — see rtk-sbx.ts.
 // sandboxSetup and afterSession add what that rtk recorded to the host's
 // `rtk gain` — see rtk-gain.ts.
+//
+// Lavish: sandboxSetup publishes the sandbox's Lavish port and returns the
+// environment that makes Lavish use it — see lavish-port.ts.
 //
 // The launch-log mod (src/launch-log-plugin) reaches the sandbox as copied
 // files at their host path and is loaded through CLAUDE_CODE_PLUGIN_DIRS in
@@ -196,22 +200,29 @@ export async function prepare(ctx: PrepareContext): Promise<PrepareResult> {
 }
 
 /**
- * Loads the launch-log mod and, when the host runs the rtk hook, installs the rtk plugin (see rtk-sbx.ts) and
- * loads it too, with its hook. claude-sbx merges the settings into the sandbox's settings.json: the hook is added
- * next to the ones already there, once, and removed by the first launch that does not return it. `prepare` already
- * logged why rtk stays out; `claude-sbx shell` calls only this point and ignores the settings.
+ * Publishes the Lavish port (see lavish-port.ts), loads the launch-log mod and, when the host runs the rtk hook,
+ * installs the rtk plugin (see rtk-sbx.ts) and loads it too, with its hook. claude-sbx merges the settings into the
+ * sandbox's settings.json: the hook is added next to the ones already there, once, and removed by the first launch
+ * that does not return it. `prepare` already logged why rtk stays out; `claude-sbx shell` calls only this point and
+ * ignores the settings.
  */
 export async function sandboxSetup(ctx: SandboxSetupContext): Promise<SandboxSetupResult> {
   const rtk = hostRtk();
-  const [result] = await Promise.all([
+  const [{ settings }, lavish] = await Promise.all([
     setUpSandbox(ctx, rtk),
+    ensureLavishPort(ctx.sandboxName, extensionLog(ctx)),
     rtk.kind === 'ready' ? collectRtkGain(ctx.sandboxName, 'launch', extensionLog(ctx)) : undefined,
   ]);
-  return result;
+  return { settings: { ...settings, env: { ...settings.env, ...lavish } } };
 }
 
-/** sandboxSetup for the given host rtk. */
-export async function setUpSandbox(ctx: SandboxSetupContext, rtk: HostRtk): Promise<SandboxSetupResult> {
+interface PluginSettings {
+  env: Record<string, string>;
+  hooks?: Record<string, unknown>;
+}
+
+/** The mod's and, for a ready host rtk, the rtk plugin's part of sandboxSetup. */
+export async function setUpSandbox(ctx: SandboxSetupContext, rtk: HostRtk): Promise<{ settings: PluginSettings }> {
   const rtkPluginDir = rtk.kind === 'ready'
     ? await installRtkPlugin(ctx.sandboxName, ctx.sandboxHome, rtk.binary, extensionLog(ctx))
     : undefined;

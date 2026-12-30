@@ -19,6 +19,7 @@ import { requireOk, runCommand, runInherit } from './sbx-cli.js';
 import { commitSandboxSettings, emptySettingsPlan, planHostSettings, readHostSettings } from './settings-plan.js';
 import { info, ok, runSteps, skip, stage, tagged, warn } from './stage-log.js';
 import { ensureTemplate } from './template.js';
+import { ensureLavishPort } from '../lavish-port.js';
 import { collectRtkGain } from '../rtk-gain.js';
 import { installRtkPlugin, RTK_PLUGIN_ENV, rtkHookCommand } from '../rtk-sbx.js';
 
@@ -153,6 +154,7 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
   const plan = emptySettingsPlan(sandboxHookUrl(ports.relay));
   let voice = false;
   let rtkPluginDir: string | undefined;
+  let lavish: Record<string, string> = {};
   await stage('setup', () =>
     runSteps([
       ['notifications', async () => {
@@ -160,6 +162,9 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
         plan.hooks = relaying ? notifyHookRegistrations(plan.hookUrl, userSettings.notifyImmediate) : [];
       }],
       ['messaging', () => ensureMessaging(name)],
+      ['lavish', async () => {
+        lavish = await ensureLavishPort(name, tagged, stateDir);
+      }],
       ['voice', async () => {
         voice = await voiceReadyInSandbox(name);
         if (voice) ok(`voice: PULSE_SERVER=${pulseServer(ports.voice)}`);
@@ -192,9 +197,8 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
 
   const envArgs = [...launchLogEnvArgs(await sandboxLaunchLogPaths(name), rtkPluginDir === undefined ? [] : [rtkPluginDir])];
   if (voice) envArgs.push('-e', `PULSE_SERVER=${pulseServer(ports.voice)}`);
-  if (rtkPluginDir !== undefined) {
-    for (const [key, value] of Object.entries(RTK_PLUGIN_ENV)) envArgs.push('-e', `${key}=${value}`);
-  }
+  const env = { ...lavish, ...(rtkPluginDir !== undefined && RTK_PLUGIN_ENV) };
+  for (const [key, value] of Object.entries(env)) envArgs.push('-e', `${key}=${value}`);
   return { sandboxName: name, envArgs, hasRtk: options.rtkBinary !== undefined };
 }
 

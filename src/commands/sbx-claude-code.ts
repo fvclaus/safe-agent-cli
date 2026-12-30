@@ -78,6 +78,9 @@ Every launch also:
   - when the host's ~/.claude/settings.json runs the rtk hook, copies the
     host's rtk (1.2.0 or later) into the sandbox with its hook, and adds what
     it recorded there to the host's \`rtk gain\` (now and when Claude exits);
+  - publishes one port of the sandbox on 127.0.0.1 (random, 61000-61999, kept
+    for that sandbox) and points Lavish (lavish-axi) at it, so its links open
+    in the host's browser;
   - connects the sandbox to the cross-session messaging hub (127.0.0.1:${ports.hub});
   - makes your microphone reachable for voice dictation (PipeWire TCP on
     127.0.0.1:${ports.voice}, no authentication, while the hub runs);
