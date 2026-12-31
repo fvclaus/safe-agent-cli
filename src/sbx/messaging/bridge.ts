@@ -9,7 +9,7 @@ import { hostPorts } from '../../host-ports.js';
 import { sbxStateDir } from '../lifecycle/records.js';
 import { requireOk, runCommand } from '../lifecycle/sbx-cli.js';
 import { info, ok } from '../lifecycle/stage-log.js';
-import { loadVoiceModule, unloadVoiceModule } from '../voice.js';
+import { loadVoiceModule, unloadLeftoverVoiceModule, unloadVoiceModule } from '../voice.js';
 import { messagingNode, type MsgNodeOptions, msgNodeSource } from './node.js';
 
 // Claude Code sessions message each other (ListAgents / SendMessage) through
@@ -87,6 +87,14 @@ function msgVersion(): string {
   return createHash('sha256').update(msgNodeSource()).digest('hex').slice(0, 12);
 }
 
+/** What a launch compares a running hub with: a hub also holds the voice module, so one with another microphone setting is replaced. */
+function hubVersion(microphone: boolean): string {
+  return `${msgVersion()}+${microphone ? 'microphone' : 'no-microphone'}`;
+}
+
+/** The argument that lets a hub share the microphone. */
+const MICROPHONE_ARG = '--microphone';
+
 /** The complete spoke program for one sandbox, run there as `node MSG_SPOKE_SCRIPT`. */
 function spokeScript(sandboxName: string): string {
   const options: MsgNodeOptions = {
@@ -153,13 +161,13 @@ export async function detectClaudeGenericHub(): Promise<boolean> {
   return (await probe(CLAUDE_GENERIC_HUB_PORT, 'STATUS', CLAUDE_GENERIC_SERVICE)).kind === 'ours';
 }
 
-/** Keeps a running hub of this version (it serves every sandbox of the account); replaces one of another version; starts one when there is none. */
-async function ensureHub(): Promise<void> {
+/** Keeps a running hub of this version and microphone setting (it serves every sandbox of the account); replaces any other; starts one when there is none. */
+async function ensureHub(microphone: boolean): Promise<void> {
   const port = hostPorts().hub;
   let found = await probe(port);
-  if (found.kind === 'ours' && found.status['version'] === msgVersion()) return;
+  if (found.kind === 'ours' && found.status['version'] === hubVersion(microphone)) return;
   if (found.kind === 'ours') {
-    info('replacing the messaging hub (other version)');
+    info('replacing the messaging hub (other version or microphone setting)');
     await probe(port, 'SHUTDOWN');
     await waitFor(async () => (await probe(port)).kind === 'none', 3000);
     found = await probe(port);
@@ -175,7 +183,7 @@ async function ensureHub(): Promise<void> {
   const logPath = hubLogPath();
   const logFd = openSync(logPath, 'a');
   try {
-    const child = spawn(process.execPath, [SBX_CLAUDE_CODE_ENTRY, '__hub'], {
+    const child = spawn(process.execPath, [SBX_CLAUDE_CODE_ENTRY, '__hub', ...(microphone ? [MICROPHONE_ARG] : [])], {
       detached: true,
       stdio: ['ignore', logFd, logFd],
     });
@@ -242,23 +250,27 @@ async function ensureSpoke(sandboxName: string): Promise<void> {
   ok('messaging spoke connected to the hub');
 }
 
-/** Connects the sandbox's Claude sessions with the host's and every other sandbox's. Throws when that is impossible: messaging has no off switch. */
-export async function ensureMessaging(sandboxName: string): Promise<void> {
-  await ensureHub();
+/** Connects the sandbox's Claude sessions with the host's and every other sandbox's. Throws when that is impossible: messaging has no off switch. `microphone`: whether the hub shares it for voice. */
+export async function ensureMessaging(sandboxName: string, microphone: boolean): Promise<void> {
+  await ensureHub(microphone);
   await ensureSpoke(sandboxName);
   ok('cross-session messaging on: this sandbox, other sandboxes and host sessions can reach each other');
 }
 
-/** The hidden `__hub` subcommand: the hub process itself, which also holds the voice module for as long as it runs. Logs plain timestamped lines (its stdout is the hub log). */
-export async function runHub(): Promise<void> {
+/** The hidden `__hub` subcommand: the hub process itself, which with `--microphone` also holds the voice module for as long as it runs. Logs plain timestamped lines (its stdout is the hub log). */
+export async function runHub(args: readonly string[]): Promise<void> {
+  const microphone = args.includes(MICROPHONE_ARG);
   const ports = hostPorts();
   const log = (message: string) => console.log(`${new Date().toISOString()} ${message}`);
   mkdirSync(messagingDir(), { recursive: true });
-  const voiceModule = await loadVoiceModule(ports.voice, log);
+  const voiceModule = microphone ? await loadVoiceModule(ports.voice, log) : null;
+  if (!microphone) {
+    await unloadLeftoverVoiceModule(ports.voice, log).catch((e: unknown) => log(e instanceof Error ? e.message : String(e)));
+  }
   const options: MsgNodeOptions = {
     role: 'hub',
     service: MSG_SERVICE,
-    version: msgVersion(),
+    version: hubVersion(microphone),
     location: 'host',
     hubHost: '127.0.0.1',
     hubPort: ports.hub,

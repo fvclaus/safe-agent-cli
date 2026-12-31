@@ -95,8 +95,9 @@ Every launch also:
     (sbx's machine-wide clipboard settings; "sbxClipboard": false leaves them
     as they are);
   - connects the sandbox to the cross-session messaging hub (127.0.0.1:${ports.hub});
-  - makes your microphone reachable for voice dictation (PipeWire TCP on
-    127.0.0.1:${ports.voice}, no authentication, while the hub runs);
+  - with your consent, asked once, makes your microphone reachable for voice
+    dictation (PipeWire TCP on 127.0.0.1:${ports.voice}, no authentication, while the
+    hub runs);
   - shows a desktop notification when a session in the sandbox needs you
     (relay on 127.0.0.1:${ports.relay}; off with "notifications": false).
 
@@ -107,7 +108,7 @@ State: ~/.local/state/safe-agent-cli/sbx/ ($XDG_STATE_HOME/safe-agent-cli/sbx).
 async function main(): Promise<void> {
   const [first] = process.argv.slice(2);
   if (first === '__hub') {
-    await runHub();
+    await runHub(process.argv.slice(3));
     return;
   }
 

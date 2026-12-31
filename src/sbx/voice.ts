@@ -9,8 +9,9 @@ import { warn } from './lifecycle/stage-log.js';
 // per launch). The host side is PipeWire's PulseAudio TCP module, listening on
 // 127.0.0.1 without authentication on this account's voice port (see
 // host-ports.ts): while it is loaded, every local process and every sandbox can
-// use the microphone. The messaging hub loads it when it starts and unloads it
-// when it exits (see messaging/bridge.ts runHub).
+// use the microphone. That needs the user's consent (microphone-consent.ts);
+// with it, the messaging hub loads the module when it starts and unloads it when
+// it exits (see messaging/bridge.ts runHub).
 
 const VOICE_MODULE = 'module-native-protocol-tcp';
 
@@ -84,6 +85,21 @@ export async function unloadVoiceModule(id: number): Promise<void> {
     );
   }
   if (ownedModuleId() === id) rmSync(ownedModulePath(), { force: true });
+}
+
+/** For a hub that may not share the microphone: unloads the module of a predecessor that died without doing so. */
+export async function unloadLeftoverVoiceModule(port: number, log: (message: string) => void): Promise<void> {
+  const owned = ownedModuleId();
+  if (owned === undefined) return;
+  const listing = await runCommand(['pactl', 'list', 'short', 'modules']);
+  if (listing.exitCode !== 0) {
+    log(`voice: cannot tell whether module ${owned} still shares the microphone: ${listing.stderr.trim() || `exit code ${listing.exitCode}`}`);
+    return;
+  }
+  if (findVoiceModule(listing.stdout, port) === owned) {
+    await unloadVoiceModule(owned);
+    log(`voice: unloaded module ${owned}, left behind by an earlier hub`);
+  } else rmSync(ownedModulePath(), { force: true });
 }
 
 /** Whether the sandbox's image has the voice setup of the default Dockerfile: SoX's `rec` with its PulseAudio backend. Warns when it doesn't; the launch goes on without voice. */

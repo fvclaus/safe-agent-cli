@@ -197,9 +197,14 @@ folder>`), exit (once Claude has exited, adds the sandbox's rtk statistics to th
   connection open, so no port is published per sandbox), PipeWire's PulseAudio TCP module
   for voice (loaded by the hub while it runs, no authentication; `src/sbx/voice.ts`), and the notification
   relay (see `.claude/rules/notifications.md`). Messaging has no off switch and no
-  authentication: a sandbox could attach under another's name and receive its messages. claude-generic may run beside it on the
-  same account (its ports, socket folders and state differ): each hub skips only its own stand-ins in Claude's
+  authentication: a sandbox could attach under another's name and receive its messages. claude-generic may run
+  beside it on the same account (its ports, socket folders and state differ): each hub skips only its own stand-ins in Claude's
   session registry, so it mirrors the other's into its sandboxes like host sessions, and a launch that finds
   claude-generic's hub (127.0.0.1:8766) only says so in an `INFO:` line.
+- Microphone (`src/sbx/microphone-consent.ts`): while the voice module is loaded, every local process and sandbox can
+  use the microphone, so the hub loads it only after a yes. The question comes once per machine, at the end of the wake
+  stage, when the sandbox's image supports voice; either answer is kept as `microphoneSharing` in the local state file.
+  Without a terminal and a saved yes, voice stays off. The hub's version names its microphone setting, so a launch with
+  the other setting replaces the hub; the spokes reconnect by themselves.
 - Records live one file per sandbox and per image under `$XDG_STATE_HOME/safe-agent-cli/sbx/` (default
   `~/.local/state`), next to the hub's and relay's logs (`src/sbx/lifecycle/records.ts`).

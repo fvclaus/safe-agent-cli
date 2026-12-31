@@ -4,6 +4,9 @@ import { hostPorts } from '../../host-ports.js';
 import { detectClaudeGenericHub, ensureMessaging } from '../messaging/bridge.js';
 import { notifyHookRegistrations, sandboxHookUrl } from '../../notify/hooks.js';
 import { ensureNotifyRelay, relayOptionsFrom } from '../../notify/relay.js';
+import { localStatePath } from '../../local-state.js';
+import { resolveMicrophoneConsent } from '../microphone-consent.js';
+import { promptMicrophone } from '../microphone-prompt.js';
 import { pulseServer, voiceReadyInSandbox } from '../voice.js';
 import { shareClipboard } from './clipboard.js';
 import { copyHomeFiles, copySymlinkTargets, resolveHomeCopies } from './copy.js';
@@ -29,7 +32,8 @@ import { installRtkPlugin, RTK_PLUGIN_ENV, rtkHookCommand } from '../rtk-sbx.js'
 // The built-in sbx lifecycle of sbx-claude-code, in stages:
 //   probe      the reads, asked at once, and the image build when needed
 //   provision  network policy, then create or recreate-if-stale
-//   wake       one exec that starts a stopped sandbox and caches its $HOME
+//   wake       one exec that starts a stopped sandbox and caches its $HOME, then
+//              the question whether to share the microphone, until answered once
 //   setup      everything that puts the sandbox in shape, at once
 //   commit     the one write of the sandbox's settings.json
 //   launch     `sbx run`
@@ -168,9 +172,16 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
     }
   });
 
-  await stage('wake', async () => {
+  const microphone = await stage('wake', async () => {
     info(`resolving $HOME in sandbox ${name} (starts it when stopped)`);
     info(`sandbox home: ${await sandboxHome(name)}`);
+    return resolveMicrophoneConsent({
+      statePath: localStatePath(),
+      interactive: Boolean(process.stdin.isTTY),
+      voiceAvailable: () => voiceReadyInSandbox(name),
+      prompt: promptMicrophone,
+      log: tagged,
+    });
   });
 
   const hostSettings = readHostSettings(home);
@@ -184,12 +195,12 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
         const relaying = await ensureNotifyRelay(ports.relay, relayOptionsFrom(userSettings), tagged);
         plan.hooks = relaying ? notifyHookRegistrations(plan.hookUrl, userSettings.notifyImmediate) : [];
       }],
-      ['messaging', () => ensureMessaging(name)],
+      ['messaging', () => ensureMessaging(name, microphone)],
       ['lavish', async () => {
         lavish = await ensureLavishPort(name, tagged, stateDir);
       }],
       ['voice', async () => {
-        voice = await voiceReadyInSandbox(name);
+        voice = microphone && (await voiceReadyInSandbox(name));
         if (voice) ok(`voice: PULSE_SERVER=${pulseServer(ports.voice)}`);
       }],
       ['clipboard', () => shareClipboard(userSettings.sbxClipboard)],

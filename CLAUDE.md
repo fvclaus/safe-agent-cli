@@ -206,7 +206,7 @@ inside the sandbox instead, by the same once-a-day rule, recorded per sandbox (`
 [src/local-state.ts](src/local-state.ts) owns `$XDG_CONFIG_HOME/safe-agent-cli/state.json` (default
 `~/.config/safe-agent-cli/`): machine- and user-local state, never synced, unlike `settings.json` next
 to it. Each feature owns one top-level key (`lastClaudeUpdate`, `sbxProjectSymlinkApprovals`,
-`declinedEffortLevelUpdates`); a write
+`declinedEffortLevelUpdates`, `microphoneSharing`); a write
 re-reads the file and replaces only its own key, keeping all others, unknown ones included. A
 malformed file is moved to `state.json.bak` with a `WARNING:` and replaced — never a stop. The
 obsolete `sbx-symlink-approvals.json` and the obsolete `sbxSymlinkApprovals` key (approvals per sandbox name)
