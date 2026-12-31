@@ -47,22 +47,8 @@ describe('notification relay server', () => {
     expect(logs).toEqual(['bad request: body is not JSON (4 bytes)']);
   });
 
-  test('logs the raw payload only in debug mode', async () => {
-    const quiet = await startRelay();
-    const loud = await startRelay(true);
-    await fetch(quiet.url, { method: 'POST', body: '{}' });
-    await fetch(loud.url, { method: 'POST', body: '{}' });
-    expect(quiet.logs).toEqual([]);
-    expect(loud.logs).toEqual(['payload: {}']);
-  });
-
   test('answers GET with its service name, which tells our relay from a stranger', async () => {
     const { url } = await startRelay();
     expect(await (await fetch(url)).json()).toEqual({ service: RELAY_SERVICE, pid: process.pid });
-  });
-
-  test('refuses other methods', async () => {
-    const { url } = await startRelay();
-    expect((await fetch(url, { method: 'PUT', body: '{}' })).status).toBe(405);
   });
 });

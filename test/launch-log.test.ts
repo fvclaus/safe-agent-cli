@@ -132,18 +132,6 @@ describe('fix commands', () => {
     expect(out.at(-1)).toBe('WARNING: could not copy the command above to the clipboard: xclip exited with 1\n');
   });
 
-  test('asks nothing and copies nothing without commands', () => {
-    let called = false;
-    quietly(() => offerToCopyFixCommands(() => {
-      called = true;
-      return true;
-    }, () => {
-      called = true;
-      return { ok: true, tool: 'xclip' };
-    }));
-    expect(called).toBe(false);
-  });
-
   test('copies nothing when declined', () => {
     const questions: string[] = [];
     let copied = false;

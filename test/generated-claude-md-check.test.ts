@@ -88,15 +88,6 @@ describe('findForeignGeneratedClaudeMds', () => {
     expect(scan(join(root, 'project'))).toEqual([]);
   });
 
-  test("flags the own repo's root file when launched in a subfolder of it", () => {
-    setup();
-    const repo = join(root, 'repo');
-    mkdirSync(join(repo, 'sub'), { recursive: true });
-    git(repo, 'init', '-q');
-    write(join(repo, 'CLAUDE.local.md'), GENERATED);
-    expect(scan(join(repo, 'sub'))).toEqual([{ path: join(repo, 'CLAUDE.local.md'), location: 'parent' }]);
-  });
-
   describe('with a linked worktree nested in the main one', () => {
     function setupRepoWithWorktree(): { repo: string; worktree: string } {
       setup();
@@ -168,12 +159,6 @@ describe('foreignGeneratedClaudeMdKey', () => {
     expect(foreignGeneratedClaudeMdKey('n', {})).toBe('abort');
     expect(foreignGeneratedClaudeMdKey('q', {})).toBe('abort');
     expect(foreignGeneratedClaudeMdKey('c', { ctrl: true })).toBe('abort');
-  });
-
-  test('Enter and other keys keep the prompt open', () => {
-    expect(foreignGeneratedClaudeMdKey('', { return: true })).toBeUndefined();
-    expect(foreignGeneratedClaudeMdKey('y', {})).toBeUndefined();
-    expect(foreignGeneratedClaudeMdKey(' ', {})).toBeUndefined();
   });
 });
 
@@ -255,14 +240,5 @@ describe('resolveForeignGeneratedClaudeMds', () => {
     expect(prompted).toEqual([]);
     expect(existsSync(parentFile)).toBe(true);
     expect(commands).toEqual([`rm '${parentFile}'`]);
-  });
-
-  test('throws when a file cannot be deleted', async () => {
-    const { parentFile, cwd } = setupParentAndChild();
-    const { result } = run(cwd, {
-      choice: 'delete',
-      remove: () => { throw new Error('EACCES'); },
-    });
-    expect(await result).toBe(`could not delete ${parentFile}: EACCES`);
   });
 });

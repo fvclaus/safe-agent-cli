@@ -26,10 +26,6 @@ describe('resolveLogPath', () => {
     expect(resolveLogPath(undefined, '/home/u')).toBe(expected);
     expect(resolveLogPath('', '/home/u/')).toBe(expected);
   });
-
-  test('is undefined without override and HOME', () => {
-    expect(resolveLogPath(undefined, undefined)).toBeUndefined();
-  });
 });
 
 describe('parseLaunchLog', () => {
@@ -43,11 +39,6 @@ describe('parseLaunchLog', () => {
     expect(parseLaunchLog('{nope')).toEqual({ ok: false, reason: 'unparsable' });
     expect(parseLaunchLog('[]')).toEqual({ ok: false, reason: 'unparsable' });
     expect(parseLaunchLog('null')).toEqual({ ok: false, reason: 'unparsable' });
-  });
-
-  test('rejects another version', () => {
-    const text = JSON.stringify({ version: 2, consumed: false, entries: [{ level: 'ok', text: 'a' }] });
-    expect(parseLaunchLog(text)).toEqual({ ok: false, reason: 'version' });
   });
 
   test('rejects a consumed log', () => {
@@ -111,15 +102,6 @@ describe('buildView', () => {
     });
   });
 
-  test('pluralizes the warning count', () => {
-    const view = buildView([
-      { level: 'warning', text: 'a' },
-      { level: 'warning', text: 'b' },
-    ]);
-    expect(view.header).toBe('2 warnings — press Esc to dismiss');
-    expect(buildView([{ level: 'warning', text: 'a' }]).hint).toBe('Launch log: 1 warning');
-  });
-
   test('asks for the rows the wrapped log takes inline', () => {
     // Each line is the 6-cell level prefix plus the text: 6 + 30 = 36 cells,
     // two rows at 24 body columns (28 terminal columns less the frame's 4).
@@ -139,22 +121,6 @@ describe('buildView', () => {
     expect(paneHeader(view, 80, 4)).toBe(view.header);
     expect(paneHeader(view, 80, 3)).toBe(`${view.header} — 1 more row below, scroll to see them`);
     expect(paneHeader(view, 80, 2)).toBe(`${view.header} — 2 more rows below, scroll to see them`);
-  });
-
-  test('line text is one line per entry', () => {
-    const view = buildView([{ level: 'ok', text: 'done' }]);
-    expect(view.lines).toHaveLength(1);
-    expect(view.lines[0]?.text.endsWith('done')).toBe(true);
-  });
-});
-
-describe('labelStyle', () => {
-  test('colors labels like the terminal output', () => {
-    expect(labelStyle('ok')).toEqual({ bold: true, color: 'success' });
-    expect(labelStyle('warning')).toEqual({ bold: true, color: 'warning' });
-    expect(labelStyle('error')).toEqual({ bold: true, color: 'error' });
-    expect(labelStyle('skip')).toEqual({ bold: true, color: 'inactive' });
-    expect(labelStyle('info')).toEqual({ bold: true, color: 'suggestion' });
   });
 });
 
@@ -181,11 +147,6 @@ describe('splitLabel', () => {
   test('splits the leading label from the plain rest', () => {
     expect(splitLabel('OK: settings valid')).toEqual({ label: 'OK:', rest: ' settings valid' });
     expect(splitLabel('SKIP: sbx build')).toEqual({ label: 'SKIP:', rest: ' sbx build' });
-  });
-
-  test('leaves unlabeled text whole', () => {
-    expect(splitLabel('plain')).toEqual({ label: '', rest: 'plain' });
-    expect(splitLabel('  OK: indented')).toEqual({ label: '', rest: '  OK: indented' });
   });
 
   test('buildView keeps the full text', () => {

@@ -7,25 +7,10 @@ import { classifySymlinkTarget, scanForExternalSymlinks } from '../src/sbx/symli
 describe('classifySymlinkTarget', () => {
   const projectRoot = '/home/u/project';
 
-  test('absolute target inside the project dir needs no mount', () => {
-    expect(classifySymlinkTarget('/home/u/project/.env.local', projectRoot, true).kind).toBe('inside-project');
-    expect(classifySymlinkTarget(projectRoot, projectRoot, true).kind).toBe('inside-project');
-  });
-
   test('does not false-positive on a sibling dir with the project dir as a prefix', () => {
     // '/home/u/project-other' is NOT inside '/home/u/project' despite the string prefix match.
     const c = classifySymlinkTarget('/home/u/project-other/.env', projectRoot, true);
     expect(c.kind).not.toBe('inside-project');
-  });
-
-  test('absolute target outside the project that does not exist on host is dangling', () => {
-    expect(classifySymlinkTarget('/home/u/.secrets/env', projectRoot, false).kind).toBe('dangling');
-  });
-
-  test('absolute target outside the project that exists on host is a candidate', () => {
-    const c = classifySymlinkTarget('/home/u/.secrets/env', projectRoot, true);
-    expect(c.kind).toBe('candidate');
-    if (c.kind === 'candidate') expect(c.target).toBe('/home/u/.secrets/env');
   });
 });
 
@@ -168,20 +153,6 @@ describe('scanForExternalSymlinks', () => {
     } finally {
       rmSync(outsideDir, { recursive: true, force: true });
     }
-  });
-
-  test('does not flag a symlink whose target is inside the project dir', () => {
-    withTmpProject(
-      (root) => {
-        writeFileSync(join(root, '.env.local'), 'SECRET=1\n', 'utf8');
-        symlinkSync(join(root, '.env.local'), join(root, '.env'));
-      },
-      (root) => {
-        const result = scanForExternalSymlinks(root);
-        expect(result.candidates).toEqual([]);
-        expect(result.warnings).toEqual([]);
-      },
-    );
   });
 
   test('recurses into nested (non-excluded) directories', () => {

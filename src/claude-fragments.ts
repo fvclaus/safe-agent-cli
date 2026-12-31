@@ -18,7 +18,7 @@ const BUILTIN_FRAGMENTS_DIR = fileURLToPath(new URL('./fragments', import.meta.u
 // "always included". Any malformed fragment aborts generation — this feature
 // never silently degrades, matching the rest of this tool's settings handling.
 
-export type Isolation = 'proxy' | 'sbx';
+type Isolation = 'proxy' | 'sbx';
 
 export interface Fragment {
   /** Absolute path to the fragment file. */

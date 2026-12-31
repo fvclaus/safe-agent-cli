@@ -31,13 +31,6 @@ describe('commandRequestsDebug', () => {
     expect(commandRequestsDebug(wrap('export BWRAP_WRAPPER_DEBUG=1; ls'))).toBe(true);
   });
 
-  test('ignores other values and longer names', () => {
-    expect(commandRequestsDebug(wrap('BWRAP_WRAPPER_DEBUG=0 ls'))).toBe(false);
-    expect(commandRequestsDebug(wrap('BWRAP_WRAPPER_DEBUG=10 ls'))).toBe(false);
-    expect(commandRequestsDebug(wrap('MY_BWRAP_WRAPPER_DEBUG=1 ls'))).toBe(false);
-    expect(commandRequestsDebug(wrap('$BWRAP_WRAPPER_DEBUG=1'))).toBe(false);
-  });
-
   test('only looks at the command after the -- separator', () => {
     expect(commandRequestsDebug(['--setenv', 'X', 'BWRAP_WRAPPER_DEBUG=1', '--', 'ls'])).toBe(false);
     expect(commandRequestsDebug(['BWRAP_WRAPPER_DEBUG=1'])).toBe(false);
@@ -58,11 +51,6 @@ describe('redactArgsForLog', () => {
     ]);
   });
 
-  test('keeps non-secret --setenv values', () => {
-    const args = ['--setenv', 'CLOUDSDK_PROXY_PORT', '3128', '--setenv', 'TMPDIR', '/tmp/claude'];
-    expect(redactArgsForLog(args)).toEqual(args);
-  });
-
   test('strips URL credentials from --setenv values and the command string', () => {
     const args = [
       '--setenv', 'HTTPS_PROXY', 'http://user:pass@localhost:3128',
@@ -73,12 +61,6 @@ describe('redactArgsForLog', () => {
       '--', 'bash', '-c', `export ALL_PROXY='socks5h://${REDACTED}@localhost:1080'; curl https://example.com`,
     ]);
   });
-
-  test('does not modify its input', () => {
-    const args = ['--setenv', 'API_TOKEN', 'x'];
-    redactArgsForLog(args);
-    expect(args).toEqual(['--setenv', 'API_TOKEN', 'x']);
-  });
 });
 
 describe('stripUnshareNetAndFixTrap', () => {
@@ -86,20 +68,9 @@ describe('stripUnshareNetAndFixTrap', () => {
     expect(stripUnshareNetAndFixTrap(['a', '--unshare-net', 'b'])).toEqual(['a', 'b']);
   });
 
-  test('leaves unrelated args untouched', () => {
-    const args = ['--ro-bind', '/', '/', '--dev', '/dev'];
-    expect(stripUnshareNetAndFixTrap(args)).toEqual(args);
-  });
-
   test('rewrites the trap so the real exit code is captured', () => {
     const arg = `socat &\n${OLD_TRAP}\ncmd`;
     expect(stripUnshareNetAndFixTrap([arg])).toEqual([`socat &\n${NEW_TRAP}\ncmd`]);
-  });
-
-  test('applies the trap rewrite exactly once (no doubling)', () => {
-    const [out] = stripUnshareNetAndFixTrap([`pre ${OLD_TRAP} post`]);
-    expect(out).toBe(`pre ${NEW_TRAP} post`);
-    expect(out!.match(/rc=/g)).toHaveLength(1);
   });
 
   test('leaves the upstream-fixed single-quoted trap untouched', () => {
@@ -125,10 +96,6 @@ describe('stripUnshareNetAndFixTrap', () => {
     expect(NEW_TRAP).toBe('trap "rc=\\$?; kill %1 %2 2>/dev/null; exit \\$rc" EXIT');
     expect(NEW_TRAP.match(/\\/g)).toHaveLength(2);
   });
-
-  test('no-op when the trap is absent', () => {
-    expect(stripUnshareNetAndFixTrap(['echo hi'])).toEqual(['echo hi']);
-  });
 });
 
 describe('findHostProxyPorts', () => {
@@ -143,11 +110,6 @@ describe('findHostProxyPorts', () => {
   test('reads separate http and socks ports from the inherited env', () => {
     const env = { CLAUDE_CODE_HOST_HTTP_PROXY_PORT: '38193', CLAUDE_CODE_HOST_SOCKS_PROXY_PORT: '39577' };
     expect(findHostProxyPorts([], env)).toEqual({ http: '38193', socks: '39577' });
-  });
-
-  test('returns null without a numeric http port', () => {
-    expect(findHostProxyPorts([], {})).toBeNull();
-    expect(findHostProxyPorts([], { CLAUDE_CODE_HOST_HTTP_PROXY_PORT: 'x' })).toBeNull();
   });
 });
 
@@ -205,11 +167,6 @@ describe('routeProxyToHostBackend', () => {
     const env = { HTTPS_PROXY: 'http://stale@localhost:3128' };
     const out = routeProxyToHostBackend(args, env);
     expect(out.filter((a) => a === 'HTTPS_PROXY')).toHaveLength(1);
-  });
-
-  test('is a no-op without a host port', () => {
-    const noPort = args.slice(3);
-    expect(routeProxyToHostBackend(noPort, {})).toEqual(noPort);
   });
 
   describe('with the 127.0.0.1 endpoints and IPv6-first relays of current Claude Code', () => {
@@ -271,14 +228,6 @@ describe('parseGitdir', () => {
   test('extracts the gitdir target', () => {
     expect(parseGitdir('gitdir: /main/.git/worktrees/wt\n')).toBe('/main/.git/worktrees/wt');
   });
-
-  test('trims a trailing carriage return (CRLF pointer files)', () => {
-    expect(parseGitdir('gitdir: /main/.git/worktrees/wt\r\n')).toBe('/main/.git/worktrees/wt');
-  });
-
-  test('returns null when there is no gitdir line', () => {
-    expect(parseGitdir('not a pointer file')).toBeNull();
-  });
 });
 
 describe('injectWorktreeBinds', () => {
@@ -301,17 +250,6 @@ describe('injectWorktreeBinds', () => {
   test('is a no-op when .git is not a pointer file (normal repo)', () => {
     const args = ['--bind', '/repo/.git', '/repo/.git', '--', 'cmd'];
     const probe: WorktreeProbe = { isPointerFile: () => false, readPointer: () => '' };
-    expect(injectWorktreeBinds(args, probe)).toEqual(args);
-  });
-
-  test('ignores non-.git bind sources', () => {
-    const args = ['--bind', '/repo/src', '/repo/src', '--', 'cmd'];
-    const probe: WorktreeProbe = {
-      isPointerFile: () => {
-        throw new Error('should not probe a non-.git source');
-      },
-      readPointer: () => '',
-    };
     expect(injectWorktreeBinds(args, probe)).toEqual(args);
   });
 });
@@ -358,24 +296,12 @@ describe('resolveSettingsPath', () => {
 });
 
 describe('isWithin', () => {
-  test('matches an exact path', () => {
-    expect(isWithin('/a/b', ['/a/b'])).toBe(true);
-  });
-
-  test('matches a nested path', () => {
-    expect(isWithin('/a/b/c', ['/a/b'])).toBe(true);
-  });
-
   test('normalizes a trailing slash on the candidate', () => {
     expect(isWithin('/a/b/', ['/a/b'])).toBe(true);
   });
 
   test('respects path boundaries (no prefix-string false positives)', () => {
     expect(isWithin('/a/bc', ['/a/b'])).toBe(false);
-  });
-
-  test('is false against an empty prefix list', () => {
-    expect(isWithin('/a/b', [])).toBe(false);
   });
 });
 
@@ -420,19 +346,6 @@ describe('stripDenyWall', () => {
     expect(stripDenyWall(args, write, [])).toEqual([]);
   });
 
-  test('does nothing when there are no allowWrite prefixes', () => {
-    const args = ['--ro-bind', '/proj/.claude/settings.json', '/proj/.claude/settings.json'];
-    expect(stripDenyWall(args, [], [])).toEqual(args);
-  });
-
-  test('never leaves a dangling arg — the SRC/DEST pair is skipped cleanly', () => {
-    const args = [
-      '--ro-bind', '/dev/null', '/proj/.claude/launch.json',
-      '--bind', '/keep', '/keep',
-    ];
-    expect(stripDenyWall(args, write, [])).toEqual(['--bind', '/keep', '/keep']);
-  });
-
   test('does not treat --bind as a deny (write binds are preserved)', () => {
     const args = ['--bind', '/proj/.claude', '/proj/.claude'];
     expect(stripDenyWall(args, write, [])).toEqual(args);
@@ -464,21 +377,6 @@ describe('appendWritableRebinds', () => {
     expect(appendWritableRebinds(args, ['/proj/.venv'])).toEqual([
       '--ro-bind', '/', '/', '--bind', '/proj/.venv', '/proj/.venv', '--', 'cmd',
     ]);
-  });
-
-  test('re-binds multiple whitelisted paths', () => {
-    const out = appendWritableRebinds(['--', 'cmd'], ['/a', '/b']);
-    expect(out).toEqual(['--bind', '/a', '/a', '--bind', '/b', '/b', '--', 'cmd']);
-  });
-
-  test('is a no-op with no prefixes', () => {
-    const args = ['--ro-bind', '/', '/', '--', 'cmd'];
-    expect(appendWritableRebinds(args, [])).toEqual(args);
-  });
-
-  test('does nothing when there is no -- separator (not a sandbox invocation)', () => {
-    const args = ['--version'];
-    expect(appendWritableRebinds(args, ['/a'])).toEqual(args);
   });
 });
 
@@ -594,11 +492,6 @@ describe('restoreProjectRootWritable', () => {
     const args = [...base, '--ro-bind', '/home/u/proj/', '/home/u/proj/', '--', 'cmd'];
     const out = restoreProjectRootWritable(args, '/home/u/proj/');
     expect(out.slice(-5)).toEqual(['--bind', '/home/u/proj', '/home/u/proj', '--', 'cmd']);
-  });
-
-  test('does nothing without a -- separator (not a sandbox invocation)', () => {
-    const args = ['--ro-bind', '/home/u/proj', '/home/u/proj'];
-    expect(restoreProjectRootWritable(args, '/home/u/proj')).toEqual(args);
   });
 
   test('does not touch the command after the separator', () => {

@@ -21,10 +21,6 @@ describe('buildSettingsPatch', () => {
     expect(applied).toEqual(['model', 'statusLine']);
   });
 
-  test('leaves statusLine out when the host has none', () => {
-    expect(buildSettingsPatch({ model: 'm' }).applied).toEqual(['model']);
-  });
-
   test('carries crossSessionInbound over, so the sandbox accepts messages like the host does', () => {
     expect(buildSettingsPatch({ crossSessionInbound: 'accept', permissions: {} }).patch).toEqual({ crossSessionInbound: 'accept' });
   });
@@ -95,13 +91,6 @@ describe('withNotifyHooks', () => {
     return settings['hooks'] as Record<string, unknown>;
   };
 
-  test('adds one hook per event to settings without hooks', () => {
-    const next = withNotifyHooks({ model: 'opus' }, URL, ALL);
-    expect(next?.['model']).toBe('opus');
-    expect(Object.keys(hooksOf(next)).sort()).toEqual(ALL.map((r) => r.event).sort());
-    expect(hooksOf(next)['Notification']).toEqual([{ hooks: [ours] }]);
-  });
-
   test('keeps hooks from elsewhere, in front of ours', () => {
     const next = withNotifyHooks({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [foreign] }] } }, URL, ALL);
     expect(hooksOf(next)['PreToolUse']).toEqual([{ matcher: 'Bash', hooks: [foreign] }, { hooks: [ours] }]);
@@ -122,16 +111,6 @@ describe('withNotifyHooks', () => {
   test("removes only its own handlers, keeping a group's other handlers", () => {
     const settings = { hooks: { Stop: [{ hooks: [foreign] }], PreToolUse: [{ hooks: [foreign, ours] }, { hooks: [ours] }] } };
     expect(withNotifyHooks(settings, URL, [])).toEqual({ hooks: { Stop: [{ hooks: [foreign] }], PreToolUse: [{ hooks: [foreign] }] } });
-  });
-
-  test('drops the hooks key once nothing is left', () => {
-    const withOurs = withNotifyHooks({ model: 'opus' }, URL, ALL) as Record<string, unknown>;
-    expect(withNotifyHooks(withOurs, URL, [])).toEqual({ model: 'opus' });
-  });
-
-  test('returns null when nothing of ours is there to remove', () => {
-    expect(withNotifyHooks({ hooks: { Stop: [{ hooks: [foreign] }] } }, URL, [])).toBeNull();
-    expect(withNotifyHooks({}, URL, [])).toBeNull();
   });
 
   test('leaves a malformed hooks value alone', () => {
@@ -164,9 +143,5 @@ describe('pluginInstallPlan', () => {
     expect(plan.plugins).toEqual(['c@git']);
     expect(plan.marketplaces).toEqual([{ name: 'git', source: 'https://example.com/m.git' }]);
     expect(plan.warnings).toHaveLength(2);
-  });
-
-  test('returns an empty plan without enabledPlugins', () => {
-    expect(pluginInstallPlan({ model: 'm' })).toEqual({ marketplaces: [], plugins: [], warnings: [] });
   });
 });

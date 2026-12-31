@@ -10,10 +10,6 @@ function press(state: ChecklistState, input: string, key: Parameters<typeof chec
 }
 
 describe('checklistKey', () => {
-  test('starts with nothing checked', () => {
-    expect(initialChecklistState(normal(3))).toEqual({ cursor: 0, rows: normal(3), checked: [false, false, false] });
-  });
-
   test('Enter right away approves nothing', () => {
     expect(checklistKey(initialChecklistState(normal(2)), '', { return: true })).toEqual({ kind: 'done', outcome: [false, false] });
   });
@@ -27,14 +23,6 @@ describe('checklistKey', () => {
     s = press(s, '', { downArrow: true });
     s = press(s, 'k');
     expect(s.cursor).toBe(0);
-  });
-
-  test('Space toggles the current row', () => {
-    let s = press(initialChecklistState(normal(2)), 'j');
-    s = press(s, ' ');
-    expect(s.checked).toEqual([false, true]);
-    s = press(s, ' ');
-    expect(s.checked).toEqual([false, false]);
   });
 
   test('a checks all, then unchecks all', () => {

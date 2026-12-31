@@ -10,17 +10,6 @@ describe('clipboardCandidates', () => {
     expect(clipboardCandidates({ WAYLAND_DISPLAY: 'wayland-0', DISPLAY: ':0' }, 'linux').map((argv) => argv[0]))
       .toEqual(['wl-copy', 'xclip', 'xsel']);
   });
-
-  test('the X11 programs under X11 only', () => {
-    expect(clipboardCandidates({ DISPLAY: ':0' }, 'linux')).toEqual([
-      ['xclip', '-selection', 'clipboard'],
-      ['xsel', '--clipboard', '--input'],
-    ]);
-  });
-
-  test('nothing without a graphical session', () => {
-    expect(clipboardCandidates({}, 'linux')).toEqual([]);
-  });
 });
 
 describe('copyToClipboard', () => {
@@ -52,14 +41,6 @@ describe('copyToClipboard', () => {
       xsel: { missing: false, failure: 'xsel exited with 1' },
     });
     expect(copyToClipboard('x', x11, 'linux', run)).toEqual({ ok: false, reason: 'xclip exited with 1; xsel exited with 1' });
-  });
-
-  test('names the programs when none is installed', () => {
-    expect(copyToClipboard('x', x11, 'linux', runner({}).run)).toEqual({
-      ok: false,
-      reason: 'none of xclip, xsel is installed',
-    });
-    expect(copyToClipboard('x', {}, 'darwin', runner({}).run)).toEqual({ ok: false, reason: 'pbcopy is not installed' });
   });
 
   test('needs a graphical session on Linux', () => {

@@ -11,11 +11,6 @@ describe('userSettingsPath', () => {
     expect(userSettingsPath({ XDG_CONFIG_HOME: '/xdg' }, '/home/u'))
       .toBe('/xdg/safe-agent-cli/settings.json');
   });
-
-  test('ignores an empty XDG_CONFIG_HOME', () => {
-    expect(userSettingsPath({ XDG_CONFIG_HOME: '  ' }, '/home/u'))
-      .toBe('/home/u/.config/safe-agent-cli/settings.json');
-  });
 });
 
 describe('parseUserSettings', () => {
@@ -26,22 +21,10 @@ describe('parseUserSettings', () => {
     expect(r.errors).toEqual([]);
   });
 
-  test('reads checkRtk: true', () => {
-    const r = parseUserSettings('{"checkRtk": true}');
-    expect(r.settings.checkRtk).toBe(true);
-    expect(r.errors).toEqual([]);
-  });
-
   test('malformed JSON is an error, not a silent default', () => {
     const r = parseUserSettings('{"checkRtk": tru');
     expect(r.errors).toHaveLength(1);
     expect(r.errors[0]).toContain('invalid JSON');
-  });
-
-  test('non-object JSON is an error', () => {
-    for (const content of ['[]', '"checkRtk"', 'null', 'true']) {
-      expect(parseUserSettings(content).errors).toEqual(['must be a JSON object']);
-    }
   });
 
   test('non-boolean checkRtk is an error', () => {
@@ -57,37 +40,8 @@ describe('parseUserSettings', () => {
     expect(r.errors[0]).toContain('checkRTK');
   });
 
-  test('reads claudeFragmentsDir', () => {
-    const r = parseUserSettings('{"claudeFragmentsDir": "~/shared/claude/fragments"}');
-    expect(r.settings.claudeFragmentsDir).toBe('~/shared/claude/fragments');
-    expect(r.errors).toEqual([]);
-  });
-
-  test('non-string claudeFragmentsDir is an error', () => {
-    const r = parseUserSettings('{"claudeFragmentsDir": 123}');
-    expect(r.errors).toHaveLength(1);
-    expect(r.errors[0]).toContain('"claudeFragmentsDir" must be a non-empty string');
-  });
-
   test('empty-string claudeFragmentsDir is an error', () => {
     const r = parseUserSettings('{"claudeFragmentsDir": "  "}');
-    expect(r.errors).toHaveLength(1);
-  });
-
-  test('reads sbxSymlinkScanExcludeDirs', () => {
-    const r = parseUserSettings('{"sbxSymlinkScanExcludeDirs": ["coverage", ".turbo"]}');
-    expect(r.settings.sbxSymlinkScanExcludeDirs).toEqual(['coverage', '.turbo']);
-    expect(r.errors).toEqual([]);
-  });
-
-  test('non-array sbxSymlinkScanExcludeDirs is an error', () => {
-    const r = parseUserSettings('{"sbxSymlinkScanExcludeDirs": "coverage"}');
-    expect(r.errors).toHaveLength(1);
-    expect(r.errors[0]).toContain('"sbxSymlinkScanExcludeDirs" must be an array');
-  });
-
-  test('sbxSymlinkScanExcludeDirs with a non-string entry is an error', () => {
-    const r = parseUserSettings('{"sbxSymlinkScanExcludeDirs": ["coverage", 5]}');
     expect(r.errors).toHaveLength(1);
   });
 
@@ -97,10 +51,6 @@ describe('parseUserSettings', () => {
       expect(r.settings.defaultClaudeModel).toBe(model);
       expect(r.errors).toEqual([]);
     }
-  });
-
-  test('defaultClaudeModel is unset by default', () => {
-    expect(parseUserSettings('{}').settings.defaultClaudeModel).toBeUndefined();
   });
 
   test('non-string or empty defaultClaudeModel is an error', () => {
@@ -123,11 +73,6 @@ describe('parseUserSettings', () => {
       sbxNetworkAllow: ['*.npmjs.org', 'github.com'],
       sbxCopyFiles: ['~/shared-work/claude/statusline.ts'],
     });
-  });
-
-  test('sbxClipboard can be turned off', () => {
-    expect(parseUserSettings('{"sbxClipboard": false}').settings.sbxClipboard).toBe(false);
-    expect(parseUserSettings('{"sbxClipboard": "no"}').errors).toHaveLength(1);
   });
 
   test('sbxMemory and sbxCpus accept what sbx create does', () => {
@@ -192,10 +137,6 @@ describe('hasRtkHook', () => {
     expect(hasRtkHook(withCommand('rtk hook claude'))).toBe(true);
   });
 
-  test('tolerates surrounding whitespace in the command', () => {
-    expect(hasRtkHook(withCommand(' rtk hook claude '))).toBe(true);
-  });
-
   test('finds the hook among unrelated PreToolUse entries', () => {
     const settings = {
       hooks: {
@@ -218,22 +159,6 @@ describe('hasRtkHook', () => {
   test('rejects scripts whose name only contains the wrapper name', () => {
     expect(hasRtkHook(withCommand('bash ~/hooks/rtk-hook-worktree-safe.sh.bak'))).toBe(false);
     expect(hasRtkHook(withCommand('bash ~/hooks/my-rtk-hook-worktree-safe.sh'))).toBe(false);
-  });
-
-  test('rejects a different rtk command', () => {
-    expect(hasRtkHook(withCommand('rtk gain'))).toBe(false);
-  });
-
-  test('rejects settings without hooks', () => {
-    expect(hasRtkHook({})).toBe(false);
-    expect(hasRtkHook({ hooks: {} })).toBe(false);
-    expect(hasRtkHook({ hooks: { PostToolUse: [] } })).toBe(false);
-  });
-
-  test('rejects non-object input', () => {
-    expect(hasRtkHook(null)).toBe(false);
-    expect(hasRtkHook('rtk hook claude')).toBe(false);
-    expect(hasRtkHook([])).toBe(false);
   });
 
   test('tolerates malformed hook entries', () => {

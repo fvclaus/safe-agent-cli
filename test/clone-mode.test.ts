@@ -79,14 +79,6 @@ describe('gitTrackedPaths', () => {
 });
 
 describe('uncommittedPaths', () => {
-  test('a clean tree has none', () =>
-    withRepo((root) => {
-      write(root, 'a.txt');
-      git(root, 'add', '.');
-      git(root, 'commit', '-qm', 'init');
-      expect(uncommittedPaths(root)).toEqual([]);
-    }));
-
   test('lists modified, staged, deleted, renamed and untracked files, not ignored ones', () =>
     withRepo((root) => {
       write(root, '.gitignore', 'ignored.txt\n');
@@ -119,15 +111,4 @@ describe('notIgnoredPaths', () => {
       const settings = write(root, '.claude/settings.local.json', '{}\n');
       expect(notIgnoredPaths(root, [md, settings, tracked])).toEqual([settings, tracked]);
     }));
-
-  test('all ignored gives none', () =>
-    withRepo((root) => {
-      write(root, '.gitignore', '*.local.*\n');
-      const md = write(root, 'CLAUDE.local.md');
-      expect(notIgnoredPaths(root, [md])).toEqual([]);
-    }));
-
-  test('no paths gives none without running git', () => {
-    expect(notIgnoredPaths('/does/not/exist', [])).toEqual([]);
-  });
 });

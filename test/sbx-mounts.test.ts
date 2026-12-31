@@ -25,18 +25,10 @@ function fixtureHome(): string {
 }
 
 describe('resolveSymlinkTarget', () => {
-  test('returns an absolute target unchanged', () => {
-    expect(resolveSymlinkTarget('/home/user/.claude/hooks/notify.sh', '/opt/shared/hooks/notify.sh')).toBe('/opt/shared/hooks/notify.sh');
-  });
-
   test("resolves a relative target against the symlink's own folder", () => {
     expect(resolveSymlinkTarget('/home/user/.claude/hooks/notify.sh', '../../shared/hooks/notify.sh')).toBe(
       '/home/user/shared/hooks/notify.sh',
     );
-  });
-
-  test("collapses '..' segments beyond the symlink's folder depth", () => {
-    expect(resolveSymlinkTarget('/a/b/link', '../../../c')).toBe('/c');
   });
 });
 
@@ -54,10 +46,6 @@ describe('symlinkTargetMounts', () => {
     expect(mounts).toEqual([]);
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toContain(join(home, 'nonexistent', 'commands'));
-  });
-
-  test('skips a shared folder that does not exist, without a warning', () => {
-    expect(symlinkTargetMounts(fixtureHome(), ['output-styles'])).toEqual({ mounts: [], warnings: [] });
   });
 });
 

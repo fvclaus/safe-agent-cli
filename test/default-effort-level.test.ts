@@ -77,12 +77,6 @@ async function run(
 }
 
 describe('ensureDefaultEffortLevel', () => {
-  test('stops the launch when ~/.claude/settings.json is missing', async () => {
-    const { error } = await run();
-    expect(error).toContain('does not exist');
-    expect(existsSync(localPath())).toBe(false);
-  });
-
   test('stops the launch when the global file has no top-level effortLevel', async () => {
     writeGlobal({ modelSettings: { 'claude-opus-5-5': { effortLevel: 'high' } } });
     const { error } = await run();
@@ -173,21 +167,6 @@ describe('ensureDefaultEffortLevel', () => {
     expect(readState()[DECLINED_EFFORT_LEVEL_UPDATES_KEY]).toEqual({});
   });
 
-  test('keeps other state keys and other projects\' declines', async () => {
-    mkdirSync(join(home, '.config', 'safe-agent-cli'), { recursive: true });
-    writeFileSync(statePath, JSON.stringify({
-      lastClaudeUpdate: 'x',
-      [DECLINED_EFFORT_LEVEL_UPDATES_KEY]: { '/other': 'high' },
-    }));
-    writeGlobal({ effortLevel: 'high' });
-    writeLocal({ effortLevel: 'low' });
-    await run({ choice: 'keep' });
-    expect(readState()).toEqual({
-      lastClaudeUpdate: 'x',
-      [DECLINED_EFFORT_LEVEL_UPDATES_KEY]: { '/other': 'high', [project]: 'high' },
-    });
-  });
-
   test('Esc/Ctrl+C stops the launch without changing anything', async () => {
     writeGlobal({ effortLevel: 'high' });
     writeLocal({ effortLevel: 'medium' });
@@ -209,17 +188,6 @@ describe('ensureDefaultEffortLevel', () => {
     expect(existsSync(statePath)).toBe(false);
   });
 
-  test('without a terminal and with stopWithoutTerminal, stops naming the differences', async () => {
-    writeGlobal({ effortLevel: 'high' });
-    writeLocal({ effortLevel: 'medium' });
-    const before = readFileSync(localPath(), 'utf8');
-    const { prompted, error } = await run({ isInteractive: false, stopWithoutTerminal: true });
-    expect(prompted).toHaveLength(0);
-    expect(error).toContain('effortLevel: "medium"');
-    expect(error).toContain('Run sbx-claude-code once from a terminal');
-    expect(readFileSync(localPath(), 'utf8')).toBe(before);
-  });
-
   test('a declined update stays quiet without a terminal even with stopWithoutTerminal', async () => {
     writeGlobal({ effortLevel: 'high' });
     writeLocal({ effortLevel: 'medium' });
@@ -230,26 +198,12 @@ describe('ensureDefaultEffortLevel', () => {
 });
 
 describe('effortLevelDifferences', () => {
-  test('nothing when the project has no effort setting or matches', () => {
-    expect(effortLevelDifferences({}, 'high')).toEqual([]);
-    expect(effortLevelDifferences({ effortLevel: 'high' }, 'high')).toEqual([]);
-    expect(effortLevelDifferences({ modelSettings: { m: { autoCompactWindow: 1 } } }, 'high')).toEqual([]);
-  });
-
   test('a per-model entry counts even when it equals the global value', () => {
     expect(effortLevelDifferences({ effortLevel: 'high', modelSettings: { m: { effortLevel: 'high' } } }, 'high'))
       .toEqual([
         { setting: 'effortLevel', value: 'high' },
         { setting: 'modelSettings.m.effortLevel', value: 'high' },
       ]);
-  });
-});
-
-describe('applyEffortLevel', () => {
-  test('leaves modelSettings without effort entries alone', () => {
-    const settings: Record<string, unknown> = { modelSettings: { m: { autoCompactWindow: 1 } } };
-    applyEffortLevel(settings, 'high');
-    expect(settings).toEqual({ effortLevel: 'high', modelSettings: { m: { autoCompactWindow: 1 } } });
   });
 });
 

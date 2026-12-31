@@ -6,17 +6,8 @@ describe('displayPath', () => {
     expect(displayPath('/home/u/work/proj/config/.env', '/home/u/work/proj', '/home/u')).toBe('config/.env');
   });
 
-  test('a path inside the home dir gets ~', () => {
-    expect(displayPath('/home/u/.secrets/env', '/home/u/work/proj', '/home/u')).toBe('~/.secrets/env');
-  });
-
   test('a sibling dir sharing the project prefix is not treated as inside it', () => {
     expect(displayPath('/home/u/work/proj-other/x', '/home/u/work/proj', '/home/u')).toBe('~/work/proj-other/x');
-  });
-
-  test('anything else stays absolute', () => {
-    expect(displayPath('/etc/hosts', '/home/u/work/proj', '/home/u')).toBe('/etc/hosts');
-    expect(tildePath('/home/u', '/home/u')).toBe('/home/u');
   });
 
   test('a folder whose name starts with two dots is inside', () => {

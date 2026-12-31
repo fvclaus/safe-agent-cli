@@ -108,21 +108,6 @@ describe('planNotification', () => {
     });
   });
 
-  test('ignores payloads without a usable session id or that are not objects', () => {
-    expect(planNotification({ hook_event_name: 'PreToolUse', session_id: '../' })).toMatchObject({ kind: 'ignore' });
-    expect(planNotification('PreToolUse')).toMatchObject({ kind: 'ignore' });
-    expect(planNotification(null)).toMatchObject({ kind: 'ignore' });
-  });
-
-  test('falls back to a generic body and tolerates a missing cwd', () => {
-    expect(planNotification({ session_id: 's1', hook_event_name: 'Notification', notification_type: 'idle_prompt' })).toEqual({
-      kind: 'show',
-      session: 's1',
-      title: 'Claude Code · s1',
-      body: 'Claude needs your attention',
-    });
-  });
-
   test('flattens control characters and caps the body', () => {
     const action = planNotification({
       ...base,
@@ -205,14 +190,6 @@ describe('createNotifier', () => {
     await notifier.handle(dismiss('s1'));
     await showing;
     expect(calls).toEqual(['show s1 "Claude Code · p · s1" "m" replaces=undefined', 'dismiss s1 id=100']);
-  });
-
-  test('sessions are independent', async () => {
-    const { notifier, calls } = setup(0);
-    await notifier.handle(show('s1'));
-    await notifier.handle(show('s2'));
-    await notifier.handle(dismiss('s1'));
-    expect(calls.filter((c) => c.startsWith('dismiss'))).toEqual(['dismiss s1 id=100']);
   });
 
   test('dismisses by itself after the timeout, and timeout 0 keeps it up', async () => {

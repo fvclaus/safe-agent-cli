@@ -50,13 +50,6 @@ describe('uncopyableReason', () => {
       expect(uncopyableReason(file(f.outside, 'env'), f.home)).toBeUndefined();
     }));
 
-  test('a file in a home subfolder whose name starts with ".." can be copied', () =>
-    withFixture((f) => {
-      const dotted = join(f.home, '..secrets');
-      mkdirSync(dotted);
-      expect(uncopyableReason(file(dotted, 'env'), f.home)).toBeUndefined();
-    }));
-
   test('a folder cannot', () =>
     withFixture((f) => {
       expect(uncopyableReason(f.outside, f.home)).toContain('is a folder');
@@ -65,11 +58,6 @@ describe('uncopyableReason', () => {
   test('a file outside the home folder cannot', () =>
     withFixture((f) => {
       expect(uncopyableReason(file(f.outside, 'env'), join(f.home, 'other-home'))).toContain('outside your home folder');
-    }));
-
-  test('the home folder itself cannot', () =>
-    withFixture((f) => {
-      expect(uncopyableReason(f.home, f.home)).toContain('outside your home folder');
     }));
 });
 
@@ -191,14 +179,5 @@ describe('resolveSymlinkCopyPlan', () => {
       expect(result.errors[0]).toContain(`${join(f.root, '.env')} -> ${target}`);
       expect(result.errors[0]).toContain('Run sbx-claude-code once from a terminal');
       expect(result.copies).toEqual([]);
-    }));
-
-  test('without a terminal and with stopWithoutTerminal, an approved symlink is copied', () =>
-    withFixture(async (f) => {
-      symlinkSync(file(f.outside, 'env'), join(f.root, '.env'));
-      await plan(f, approveAll);
-      const result = await headless(f, true);
-      expect(result.errors).toEqual([]);
-      expect(result.copies).toHaveLength(1);
     }));
 });

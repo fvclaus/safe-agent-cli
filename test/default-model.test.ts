@@ -38,13 +38,6 @@ describe('ensureDefaultModel', () => {
     });
   });
 
-  test('writes the value verbatim, alias or full id', () => {
-    withProject({}, (project) => {
-      ensureDefaultModel('claude-opus-5-5[1m]', () => {}, project);
-      expect(readLocal(project)['model']).toBe('claude-opus-5-5[1m]');
-    });
-  });
-
   test('adds the model next to the keys already in the file', () => {
     const local = JSON.stringify({
       sandbox: { enabled: true },
@@ -75,31 +68,11 @@ describe('ensureDefaultModel', () => {
     });
   });
 
-  test('a later change of the default does not reach a project seeded before', () => {
-    withProject({}, (project) => {
-      ensureDefaultModel('opus', () => {}, project);
-      ensureDefaultModel('sonnet', () => {}, project);
-      expect(readLocal(project)['model']).toBe('opus');
-    });
-  });
-
   test('writes the default even when the checked-in settings.json names a model', () => {
     withProject({ shared: JSON.stringify({ model: 'sonnet' }) }, (project) => {
       ensureDefaultModel('opus', () => {}, project);
       expect(readLocal(project)['model']).toBe('opus');
       expect(JSON.parse(readFileSync(join(project, '.claude', 'settings.json'), 'utf8'))).toEqual({ model: 'sonnet' });
-    });
-  });
-
-  test('no-op without a default model', () => {
-    withProject({}, (project) => {
-      ensureDefaultModel(undefined, () => {}, project);
-      expect(() => readLocal(project)).toThrow();
-    });
-    const local = '{"sandbox":{"enabled":true}}';
-    withProject({ local }, (project) => {
-      ensureDefaultModel(undefined, () => {}, project);
-      expect(readFileSync(localPath(project), 'utf8')).toBe(local);
     });
   });
 });

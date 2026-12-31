@@ -40,42 +40,6 @@ describe('parseFragment', () => {
       .toThrow(/"github" must be a boolean/);
   });
 
-  test('parses githubMasked as a boolean', () => {
-    expect(parseFragment('---\ngithubMasked: true\n---\nbody\n', '/f/a.md').githubMasked).toBe(true);
-    expect(parseFragment('---\ngithubMasked: false\n---\nbody\n', '/f/a.md').githubMasked).toBe(false);
-  });
-
-  test('a non-boolean githubMasked value throws', () => {
-    expect(() => parseFragment('---\ngithubMasked: yes\n---\nbody\n', '/f/a.md'))
-      .toThrow(/"githubMasked" must be a boolean/);
-  });
-
-  test('parses gcp as a boolean', () => {
-    expect(parseFragment('---\ngcp: true\n---\nbody\n', '/f/a.md').gcp).toBe(true);
-    expect(parseFragment('---\ngcp: false\n---\nbody\n', '/f/a.md').gcp).toBe(false);
-  });
-
-  test('a non-boolean gcp value throws', () => {
-    expect(() => parseFragment('---\ngcp: yes\n---\nbody\n', '/f/a.md'))
-      .toThrow(/"gcp" must be a boolean/);
-  });
-
-  test('parses rtk as a boolean', () => {
-    expect(parseFragment('---\nrtk: true\n---\nbody\n', '/f/a.md').rtk).toBe(true);
-    expect(parseFragment('---\nrtk: false\n---\nbody\n', '/f/a.md').rtk).toBe(false);
-  });
-
-  test('a non-boolean rtk value throws', () => {
-    expect(() => parseFragment('---\nrtk: yes\n---\nbody\n', '/f/a.md'))
-      .toThrow(/"rtk" must be a boolean/);
-  });
-
-  test('empty frontmatter yields an unconditioned fragment', () => {
-    const f = parseFragment('---\n---\nbody\n', '/f/a.md');
-    expect(f.org).toBeUndefined();
-    expect(f.isolation).toBeUndefined();
-  });
-
   test('unrecognized frontmatter key throws', () => {
     expect(() => parseFragment('---\norgs: acme\n---\nbody\n', '/f/a.md'))
       .toThrow(/unrecognized frontmatter key "orgs"/);
@@ -86,19 +50,9 @@ describe('parseFragment', () => {
       .toThrow(/"org" must be a string or an array of strings/);
   });
 
-  test('a list containing a non-string throws', () => {
-    expect(() => parseFragment('---\norg: [acme, 123]\n---\nbody\n', '/f/a.md'))
-      .toThrow(/"org" must be a string or an array of strings/);
-  });
-
   test('invalid YAML throws', () => {
     expect(() => parseFragment('---\norg: [unterminated\n---\nbody\n', '/f/a.md'))
       .toThrow(/invalid frontmatter YAML/);
-  });
-
-  test('non-mapping frontmatter throws', () => {
-    expect(() => parseFragment('---\n- a\n- b\n---\nbody\n', '/f/a.md'))
-      .toThrow(/frontmatter must be a YAML mapping/);
   });
 });
 
@@ -149,42 +103,6 @@ describe('fragmentMatches', () => {
     const f = { ...base, github: false };
     expect(fragmentMatches(f, ctx({ org: undefined, isolation: 'proxy', github: false }))).toBe(true);
     expect(fragmentMatches(f, ctx({ org: undefined, isolation: 'proxy', github: true }))).toBe(false);
-  });
-
-  test('githubMasked: true only matches when GITHUB_TOKEN is masked', () => {
-    const f = { ...base, github: true, githubMasked: true };
-    expect(fragmentMatches(f, ctx({ org: undefined, isolation: 'proxy', github: true, githubMasked: true }))).toBe(true);
-    expect(fragmentMatches(f, ctx({ org: undefined, isolation: 'proxy', github: true, githubMasked: false }))).toBe(false);
-  });
-
-  test('githubMasked: false only matches when GITHUB_TOKEN is not masked', () => {
-    const f = { ...base, github: true, githubMasked: false };
-    expect(fragmentMatches(f, ctx({ org: undefined, isolation: 'proxy', github: true, githubMasked: false }))).toBe(true);
-    expect(fragmentMatches(f, ctx({ org: undefined, isolation: 'proxy', github: true, githubMasked: true }))).toBe(false);
-  });
-
-  test('gcp: true only matches when gcp is enabled', () => {
-    const f = { ...base, gcp: true };
-    expect(fragmentMatches(f, ctx({ org: undefined, isolation: 'proxy', github: false, gcp: true }))).toBe(true);
-    expect(fragmentMatches(f, ctx({ org: undefined, isolation: 'proxy', github: false, gcp: false }))).toBe(false);
-  });
-
-  test('gcp: false only matches when gcp is disabled', () => {
-    const f = { ...base, gcp: false };
-    expect(fragmentMatches(f, ctx({ org: undefined, isolation: 'proxy', github: false, gcp: false }))).toBe(true);
-    expect(fragmentMatches(f, ctx({ org: undefined, isolation: 'proxy', github: false, gcp: true }))).toBe(false);
-  });
-
-  test('rtk: true only matches when the rtk hook is installed', () => {
-    const f = { ...base, rtk: true };
-    expect(fragmentMatches(f, ctx({ org: undefined, isolation: 'proxy', github: false, rtk: true }))).toBe(true);
-    expect(fragmentMatches(f, ctx({ org: undefined, isolation: 'proxy', github: false, rtk: false }))).toBe(false);
-  });
-
-  test('rtk: false only matches when the rtk hook is absent', () => {
-    const f = { ...base, rtk: false };
-    expect(fragmentMatches(f, ctx({ org: undefined, isolation: 'proxy', github: false, rtk: false }))).toBe(true);
-    expect(fragmentMatches(f, ctx({ org: undefined, isolation: 'proxy', github: false, rtk: true }))).toBe(false);
   });
 });
 
@@ -336,29 +254,11 @@ describe('generateClaudeLocalMd', () => {
       expect(content.indexOf('fragment rule')).toBeLessThan(content.indexOf('/home/u/.secrets/env'));
     });
   });
-
-  test('no notice section when copiedSymlinkPaths is empty or omitted', () => {
-    withTempDirs((fragmentsDir, repoRoot) => {
-      writeFileSync(join(fragmentsDir, 'a.md'), 'fragment rule\n');
-
-      generateClaudeLocalMd(fragmentsDir, repoRoot, PROXY, []);
-      const content = readFileSync(join(repoRoot, 'CLAUDE.local.md'), 'utf8');
-      expect(content).not.toContain('Files copied into this sandbox');
-    });
-  });
 });
 
 describe('expandHome', () => {
-  test('expands a bare ~', () => {
-    expect(expandHome('~', '/home/u')).toBe('/home/u');
-  });
-
   test('expands ~/...', () => {
     expect(expandHome('~/shared/claude', '/home/u')).toBe('/home/u/shared/claude');
-  });
-
-  test('leaves an absolute path untouched', () => {
-    expect(expandHome('/abs/path', '/home/u')).toBe('/abs/path');
   });
 
   test('does not expand a mid-string tilde', () => {

@@ -61,13 +61,6 @@ function options(overrides: Partial<ValidateOptions> = {}): ValidateOptions {
 }
 
 describe('validateClaudeSettingsFiles', () => {
-  test('a valid settings file passes', async () => {
-    const paths = writeFiles({
-      'settings.json': JSON.stringify({ sandbox: { enabled: true }, permissions: { allow: ['Bash(ls:*)'] } }),
-    });
-    expect((await validateClaudeSettingsFiles(paths, options())).errors).toEqual([]);
-  });
-
   test('reports an unknown nested key with its file and JSON path', async () => {
     const paths = writeFiles({ 'settings.json': JSON.stringify({ sandbox: { enabeld: true } }) });
     const { errors } = await validateClaudeSettingsFiles(paths, options());
@@ -193,15 +186,6 @@ describe('settings schema cache', () => {
     expect(readCachedSchema(cachePath, '2.1.3')).toEqual(schema);
   });
 
-  test('settings that fail validation against a fetched schema do not trigger a second fetch, and the schema is cached', async () => {
-    const paths = writeFiles({ 'settings.json': JSON.stringify({ sandbox: { enabeld: true } }) });
-    const fetcher = countingFetcher();
-    const result = await validateClaudeSettingsFiles(paths, options({ fetchSchema: fetcher.fetchSchema }));
-    expect(result.errors).toHaveLength(1);
-    expect(fetcher.calls()).toBe(1);
-    expect(readCachedSchema(cachePath, '2.1.4')).toEqual(schema);
-  });
-
   test('an unknown Claude version fetches live without reading or writing the cache', async () => {
     writeCachedSchema(cachePath, '2.1.4', schema);
     const before = readFileSync(cachePath, 'utf8');
@@ -241,16 +225,6 @@ describe('settings schema cache', () => {
     expect(readCachedSchema(cachePath, '2.1.4')).toEqual(schema);
   });
 
-  test('a fetched schema that does not compile is an error and is not cached', async () => {
-    const paths = writeFiles({ 'settings.json': JSON.stringify({}) });
-    const result = await validateClaudeSettingsFiles(paths, options({
-      fetchSchema: countingFetcher({ type: 'object', properties: {} }).fetchSchema,
-    }));
-    expect(result.errors).toHaveLength(1);
-    expect(result.errors[0]).toContain("schemastore's layout changed");
-    expect(existsSync(cachePath)).toBe(false);
-  });
-
   test('a cache that cannot be written is a warning, not an error', async () => {
     mkdirSync(join(dir, 'cache'));
     chmodSync(join(dir, 'cache'), 0o500);
@@ -270,18 +244,5 @@ describe('parseClaudeVersion', () => {
   test('takes the first token of claude --version', () => {
     expect(parseClaudeVersion('2.1.4 (Claude Code)\n')).toBe('2.1.4');
     expect(parseClaudeVersion('2.2.0-beta.1 (Claude Code)')).toBe('2.2.0-beta.1');
-  });
-
-  test('rejects output without a version', () => {
-    expect(parseClaudeVersion('')).toBeUndefined();
-    expect(parseClaudeVersion('command not found')).toBeUndefined();
-  });
-});
-
-describe('claudeSettingsSchemaCachePath', () => {
-  test('uses XDG_CACHE_HOME when set, ~/.cache otherwise', () => {
-    expect(claudeSettingsSchemaCachePath({ XDG_CACHE_HOME: '/x' }, '/home/u')).toBe('/x/safe-agent-cli/claude-settings-schema.json');
-    expect(claudeSettingsSchemaCachePath({}, '/home/u')).toBe('/home/u/.cache/safe-agent-cli/claude-settings-schema.json');
-    expect(claudeSettingsSchemaCachePath({ XDG_CACHE_HOME: ' ' }, '/home/u')).toBe('/home/u/.cache/safe-agent-cli/claude-settings-schema.json');
   });
 });

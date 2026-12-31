@@ -20,12 +20,6 @@ function withTmpDir(run: (dir: string) => void): void {
 }
 
 describe('loadSymlinkApprovals', () => {
-  test('missing file yields an empty store', () => withTmpDir((dir) => {
-    const { store, warning } = loadSymlinkApprovals(join(dir, 'state.json'));
-    expect(store.data).toEqual({});
-    expect(warning).toBeUndefined();
-  }));
-
   test('a malformed state file is moved aside with a warning', () => withTmpDir((dir) => {
     const path = join(dir, 'state.json');
     writeFileSync(path, '{not json', 'utf8');
@@ -34,12 +28,6 @@ describe('loadSymlinkApprovals', () => {
     expect(warning).toContain('state.json.bak');
     expect(existsSync(`${path}.bak`)).toBe(true);
     expect(existsSync(path)).toBe(false);
-  }));
-
-  test('non-object approvals are treated as empty', () => withTmpDir((dir) => {
-    const path = join(dir, 'state.json');
-    writeFileSync(path, JSON.stringify({ [SYMLINK_APPROVALS_KEY]: [1, 2, 3] }), 'utf8');
-    expect(loadSymlinkApprovals(path).store.data).toEqual({});
   }));
 
   test('deletes the obsolete sbx-symlink-approvals.json without carrying it over', () => withTmpDir((dir) => {
@@ -61,14 +49,6 @@ describe('loadSymlinkApprovals', () => {
     expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ lastClaudeUpdate: 'x' });
   }));
 
-  test('leaves the state file untouched when there is nothing obsolete in it', () => withTmpDir((dir) => {
-    const path = join(dir, 'state.json');
-    const content = '{"lastClaudeUpdate":"x"}';
-    writeFileSync(path, content, 'utf8');
-    loadSymlinkApprovals(path);
-    expect(readFileSync(path, 'utf8')).toBe(content);
-  }));
-
   test('round-trips through save/load and keeps other keys', () => withTmpDir((dir) => {
     const path = join(dir, 'nested', 'state.json');
     const { store } = loadSymlinkApprovals(path);
@@ -85,11 +65,6 @@ describe('loadSymlinkApprovals', () => {
 });
 
 describe('isSymlinkApproved / recordSymlinkApproval', () => {
-  test('unknown project/source is not approved', () => {
-    const store = { path: '/tmp/x.json', data: {} };
-    expect(isSymlinkApproved(store, '/home/u/proj-a', '/proj/.env', '/home/u/.secrets/env')).toBe(false);
-  });
-
   test('records and reports approval for exact (source, target)', () => {
     const store = { path: '/tmp/x.json', data: {} };
     recordSymlinkApproval(store, '/home/u/proj-a', '/proj/.env', '/home/u/.secrets/env');

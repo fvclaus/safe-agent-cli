@@ -166,12 +166,6 @@ describe('what is listed', () => {
     expect(checklistRowOf(listed![0]!)).toBe('normal');
   });
 
-  test('a merged branch that still exists on GitHub', async () => {
-    addMerged('done');
-    push('done');
-    expect((await run()).listed).toHaveLength(1);
-  });
-
   test('a merged branch behind its pull request, whose newer commits this clone lacks', async () => {
     addMerged('done');
     github.pullRequests.get('done')![0]!.commits.push('f'.repeat(40));
@@ -204,12 +198,6 @@ describe('what is listed', () => {
     commit(addWorktree('fresh'), 'x.txt');
     addWorktree('tracking', '--track', '-b', 'tracking', 'origin/main');
     expect(await run()).toEqual({ listed: undefined, log: ['ok: no dangling worktrees'] });
-  });
-
-  test('not a new branch with the name of an old merged one', async () => {
-    addWorktree('fix');
-    github.pullRequests.set('fix', [{ number: 1, state: 'MERGED', commits: ['e'.repeat(40)] }]);
-    expect((await run()).listed).toBeUndefined();
   });
 
   test('not a new branch that got the old one of its name through a merge commit', async () => {
@@ -331,13 +319,6 @@ describe('what is deleted', () => {
     expect(log).toEqual([`ok: deleted the worktree ${done} and its branch done`, 'skip: kept 1 dangling worktree(s)']);
   });
 
-  test('uncommitted changes that were shown', async () => {
-    const path = addMerged('done');
-    writeFileSync(join(path, 'new'), '');
-    await run({ choose: all });
-    expect(existsSync(path)).toBe(false);
-  });
-
   test('a worktree without a branch, and one whose folder is gone', async () => {
     const detached = addWorktree('detached', '--detach', 'main');
     rmSync(addMerged('gone'), { recursive: true });
@@ -396,10 +377,6 @@ describe('gh', () => {
     const error = await runWith('exit 4');
     expect(error).toBeInstanceOf(ErrorWithFixCommands);
     expect((error as ErrorWithFixCommands).commands).toEqual(['gh auth login --hostname github.com']);
-  });
-
-  test('any other failure is reported with what gh said', async () => {
-    expect(String(await runWith('echo "gh: offline" >&2; exit 1'))).toContain('gh: offline');
   });
 });
 

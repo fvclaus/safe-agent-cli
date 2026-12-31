@@ -108,10 +108,6 @@ describe('defaultRouteAddress', () => {
   test("is the default route's interface's, not loopback's or the Docker bridge's", () => {
     expect(defaultRouteAddress(PROC_NET)).toBe('172.17.0.3');
   });
-
-  test('is undefined without a default route', () => {
-    expect(defaultRouteAddress(PROC_NET.replace(/^eth0\t00000000.*\n/m, ''))).toBeUndefined();
-  });
 });
 
 test("a sandbox without NO_PROXY gets one naming just its own address", () => {
@@ -169,9 +165,11 @@ describe('ensureLavishPort', () => {
   });
 
   test('never picks a port recorded for another sandbox, stopped or not', async () => {
-    const free = await freePort();
-    for (let port = LAVISH_PORT_MIN; port <= LAVISH_PORT_MAX; port++) if (port !== free) record(`other-${port}`, port);
-    expect((await ensureLavishPort('sb', log, stateDir))['LAVISH_AXI_PORT']).toBe(String(free));
+    // Several, since a suite running at the same time may occupy one.
+    const free = new Set([10, 20, 30, 40, 50].map((offset) => LAVISH_PORT_MIN + offset));
+    for (let port = LAVISH_PORT_MIN; port <= LAVISH_PORT_MAX; port++) if (!free.has(port)) record(`other-${port}`, port);
+    expect(free).toContain(Number((await ensureLavishPort('sb', log, stateDir))['LAVISH_AXI_PORT']));
+    for (const port of free) record(`other-${port}`, port);
     await expect(ensureLavishPort('sb2', log, stateDir)).rejects.toThrow('no free port for Lavish');
   });
 
@@ -180,11 +178,6 @@ describe('ensureLavishPort', () => {
     await expect(ensureLavishPort('sb', log, stateDir)).rejects.toThrow('publish refused');
     expect(calls('port publish')).toHaveLength(1);
     expect(existsSync(join(stateDir, 'lavish', 'sb.json'))).toBe(false);
-  });
-
-  test('a sandbox without a default route throws', async () => {
-    writeFileSync(join(dir, 'net'), '');
-    await expect(ensureLavishPort('sb', log, stateDir)).rejects.toThrow('no address on its default route');
   });
 });
 

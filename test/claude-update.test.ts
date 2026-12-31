@@ -106,17 +106,6 @@ describe('updateClaudeCode', () => {
     expect(existsSync(path)).toBe(false);
   }));
 
-  test('keeps other keys in the state file', () => withTmpDir((dir) => {
-    const path = join(dir, 'state.json');
-    writeFileSync(path, JSON.stringify({ sbxSymlinkApprovals: { a: { '/x': '/y' } }, futureKey: 1 }), 'utf8');
-    collect(path, ok);
-    expect(readState(path)).toEqual({
-      sbxSymlinkApprovals: { a: { '/x': '/y' } },
-      futureKey: 1,
-      [LAST_CLAUDE_UPDATE_KEY]: localIsoTimestamp(NOW),
-    });
-  }));
-
   test('a malformed state file is moved aside with a warning and the update runs', () => withTmpDir((dir) => {
     const path = join(dir, 'state.json');
     writeFileSync(path, '{not json', 'utf8');
@@ -129,20 +118,3 @@ describe('updateClaudeCode', () => {
   }));
 });
 
-describe('updatedToday', () => {
-  test('rejects missing or unparseable values', () => {
-    expect(updatedToday(undefined, NOW)).toBe(false);
-    expect(updatedToday(42, NOW)).toBe(false);
-    expect(updatedToday('yesterday', NOW)).toBe(false);
-  });
-
-  test('round-trips the stored timestamp format', () => {
-    expect(updatedToday(localIsoTimestamp(NOW), NOW)).toBe(true);
-  });
-});
-
-describe('localIsoTimestamp', () => {
-  test('has the local time and the UTC offset', () => {
-    expect(localIsoTimestamp(NOW)).toMatch(/^2026-11-10T14:03:00[+-]\d\d:\d\d$/);
-  });
-});

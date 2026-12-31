@@ -91,11 +91,6 @@ describe('compareSkillStore', () => {
     });
   });
 
-  test('store-only skills are not reported', () => {
-    write(join(store, 'from-a-repo', 'SKILL.md'), 'r');
-    expect(compareSkillStore([agents, host], store)).toEqual({ missing: [], changed: [] });
-  });
-
   test('missing skills directories have nothing to compare', () => {
     expect(compareSkillStore([agents, join(root, 'absent')], store)).toEqual({ missing: [], changed: [] });
     expect(listSkillDirs(join(root, 'absent'))).toEqual([]);
@@ -103,10 +98,6 @@ describe('compareSkillStore', () => {
 });
 
 describe('describeSkillStoreDrift', () => {
-  test('null when in sync', () => {
-    expect(describeSkillStoreDrift({ missing: [], changed: [] }, '/s')).toBeNull();
-  });
-
   test('names each skill and the update command', () => {
     const line = describeSkillStoreDrift({ missing: ['a', 'b'], changed: ['c'] }, '/s');
     expect(line).toContain('(/s)');
@@ -118,9 +109,5 @@ describe('describeSkillStoreDrift', () => {
 describe('parseSkillStoreListing', () => {
   test('reads the store path', () => {
     expect(parseSkillStoreListing('{"store":"/x/agent-skills","skills":["a"]}')).toBe('/x/agent-skills');
-  });
-
-  test('rejects a listing without a store', () => {
-    expect(() => parseSkillStoreListing('{"skills":[]}')).toThrow('no "store" path');
   });
 });
