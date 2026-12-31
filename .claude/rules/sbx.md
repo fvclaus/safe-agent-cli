@@ -180,6 +180,8 @@ folder>`), exit (once Claude has exited, adds the sandbox's rtk statistics to th
   `enabledPlugins`, `extraKnownMarketplaces`, `model`, `effortLevel`, `statusLine`, `crossSessionInbound`,
   `outputStyle`, `autoMemoryEnabled` and `tui` into the sandbox's settings.json, installs the enabled plugins,
   copies `keybindings.json`, and runs `claude update` inside at most once per local calendar day (`--skip-update` skips it).
+- Every launch sets `feedbackSurveyRate` to 0 in the sandbox's settings.json, which turns off Claude Code's session
+  survey there.
 - Clipboard (`src/sbx/lifecycle/clipboard.ts`): every launch turns on sbx's machine-wide `clipboard.imagePaste` and
   `clipboard.textCopy`; `"sbxClipboard": false` leaves both as they are. A failure is a `WARNING:`.
 - `sbx cp` keeps the host's uid and mode. A copy the sandbox user writes to, or whose host file may be readable by

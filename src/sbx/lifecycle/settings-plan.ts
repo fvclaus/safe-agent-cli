@@ -45,6 +45,9 @@ export function isPlainObject(value: unknown): value is Record<string, unknown> 
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** Keeps Claude Code's "How is Claude doing this session?" survey from appearing in a sandbox, whatever the host has. */
+const SURVEY_OFF = { feedbackSurveyRate: 0 };
+
 /** Everything the lifecycle contributes to the sandbox's settings.json, folded in once at the commit stage. */
 export interface SettingsPlan {
   patch: SettingsPatch;
@@ -95,9 +98,9 @@ export function mergeSettingsPatch(existing: Record<string, unknown>, patch: Set
   return merged;
 }
 
-/** The sandbox's settings.json with `plan` folded in, or null when that changes nothing. Keys the plan doesn't touch survive. */
+/** The sandbox's settings.json with the survey turned off and `plan` folded in, or null when that changes nothing. Keys the plan doesn't touch survive. */
 export function applySettingsPlan(existing: Record<string, unknown>, plan: SettingsPlan): Record<string, unknown> | null {
-  const patched = mergeSettingsPatch(existing, plan.patch);
+  const patched = { ...mergeSettingsPatch(existing, plan.patch), ...SURVEY_OFF };
   const notified = withNotifyHooks(patched, plan.hookUrl, plan.hooks) ?? patched;
   const next = withRtkHook(notified, plan.rtkHookCommand);
   return JSON.stringify(next) === JSON.stringify(existing) ? null : next;
@@ -161,6 +164,7 @@ export async function commitSandboxSettings(sandboxName: string, plan: SettingsP
     }
     const parts = [
       ...plan.applied,
+      'session survey off',
       plan.hooks.length > 0 ? 'notification hooks' : 'no notification hooks',
       plan.rtkHookCommand !== undefined ? 'rtk hook' : 'no rtk hook',
     ];

@@ -70,16 +70,21 @@ describe('applySettingsPlan', () => {
     expect((next['hooks'] as Record<string, unknown>)['Notification']).toEqual([{ hooks: [ours] }]);
   });
 
+  test('turns the session survey off, whatever the sandbox has', () => {
+    expect(applySettingsPlan({ feedbackSurveyRate: 0.5 }, emptySettingsPlan(URL))).toEqual({ feedbackSurveyRate: 0 });
+  });
+
   test('removes the relay hooks with an empty registration list', () => {
     const withOurs = applySettingsPlan({}, { ...emptySettingsPlan(URL), hooks: ALL }) as Record<string, unknown>;
-    expect(applySettingsPlan(withOurs, emptySettingsPlan(URL))).toEqual({});
+    expect(applySettingsPlan(withOurs, emptySettingsPlan(URL))).toEqual({ feedbackSurveyRate: 0 });
   });
 
   test('returns null when the file already matches the plan', () => {
     const plan = { ...emptySettingsPlan(URL), patch: { model: 'm' }, applied: ['model'], hooks: ALL };
     const once = applySettingsPlan({}, plan) as Record<string, unknown>;
     expect(applySettingsPlan(once, plan)).toBeNull();
-    expect(applySettingsPlan({ model: 'm' }, { ...emptySettingsPlan(URL), patch: { model: 'm' }, applied: ['model'] })).toBeNull();
+    const hostOnly = { ...emptySettingsPlan(URL), patch: { model: 'm' }, applied: ['model'] };
+    expect(applySettingsPlan({ model: 'm', feedbackSurveyRate: 0 }, hostOnly)).toBeNull();
   });
 });
 

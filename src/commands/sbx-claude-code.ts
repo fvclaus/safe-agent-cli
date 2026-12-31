@@ -79,6 +79,7 @@ Every launch also:
     effortLevel, statusLine, crossSessionInbound, outputStyle,
     autoMemoryEnabled and tui into the sandbox's settings.json, installs the
     enabled plugins and copies keybindings.json;
+  - turns off Claude Code's session survey in the sandbox;
   - when the host's ~/.claude/settings.json runs the rtk hook, copies the
     host's rtk (1.2.0 or later) into the sandbox with its hook, and adds what
     it recorded there to the host's \`rtk gain\` (now and when Claude exits);
