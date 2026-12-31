@@ -8,6 +8,7 @@ import { pulseServer, voiceReadyInSandbox } from '../voice.js';
 import { copyHomeFiles, copySymlinkTargets, resolveHomeCopies } from './copy.js';
 import { applyKeybindings, linkGlobalConfig, updateClaudeInSandbox } from './host-sync.js';
 import { installLaunchLogPlugin, launchLogEnvArgs, pushLaunchLog, sandboxLaunchLogPaths } from './launch-log-sbx.js';
+import { kitFlags, KITS, missingKits, requireHostGitIdentity, sandboxKits } from './kits.js';
 import { desiredMounts } from './mounts.js';
 import { applyNetworkAllow, ensureNetworkPolicyInitialized, networkPolicyStatus } from './network-policy.js';
 import { installHostPlugins } from './plugins.js';
@@ -57,14 +58,15 @@ async function sandboxExists(name: string): Promise<boolean> {
   return result.stdout.split('\n').some((line) => line.trim() === name);
 }
 
-/** Why an existing sandbox no longer matches what this launch would create it from; empty when it does. */
+/** Why an existing sandbox no longer matches what this launch would create it from; empty when it does. `kits` are the ones it has. */
 export function staleReasons(
   record: { dockerfileHash: string; mounts: string[] } | undefined,
   dockerfileHash: string,
   mounts: readonly string[],
+  kits: readonly string[],
 ): string[] {
-  if (!record) return ['there is no record of the image and mounts it was created with'];
-  const reasons: string[] = [];
+  const reasons = missingKits(kits).map((kit) => `it was created without the kit ${kit.ref}, which ${kit.purpose}`);
+  if (!record) return [...reasons, 'there is no record of the image and mounts it was created with'];
   if (record.dockerfileHash !== dockerfileHash) reasons.push('its image was built from a different Dockerfile or base image');
   if (JSON.stringify(record.mounts) !== JSON.stringify(mounts)) {
     const added = mounts.filter((m) => !record.mounts.includes(m));
@@ -76,10 +78,13 @@ export function staleReasons(
 }
 
 async function createSandbox(stateDir: string, project: ResolvedProject, dockerfileHash: string, mounts: string[]): Promise<void> {
-  info(`creating sandbox ${project.sandboxName} from ${project.image}`);
+  info(
+    `creating sandbox ${project.sandboxName} from ${project.image} with ${KITS.map((kit) => kit.ref).join(', ')} ` +
+      '(sbx assembles them into an image first, which can take a minute or more)',
+  );
   requireOk(
     await runCommand([
-      'sbx', 'create', '--skills', 'readwrite', '--name', project.sandboxName, '--template', project.image, 'claude', ...mounts,
+      'sbx', 'create', '--skills', 'readwrite', '--name', project.sandboxName, '--template', project.image, 'claude', ...kitFlags(), ...mounts,
     ]),
     'sbx create',
   );
@@ -87,8 +92,14 @@ async function createSandbox(stateDir: string, project: ResolvedProject, dockerf
   ok(`created sandbox ${project.sandboxName}`);
 }
 
-async function recreateIfStale(stateDir: string, project: ResolvedProject, dockerfileHash: string, mounts: string[]): Promise<void> {
-  const reasons = staleReasons(readSandboxRecord(stateDir, project.sandboxName), dockerfileHash, mounts);
+async function recreateIfStale(
+  stateDir: string,
+  project: ResolvedProject,
+  dockerfileHash: string,
+  mounts: string[],
+  kits: readonly string[],
+): Promise<void> {
+  const reasons = staleReasons(readSandboxRecord(stateDir, project.sandboxName), dockerfileHash, mounts, kits);
   if (reasons.length === 0) {
     ok(`sandbox ${project.sandboxName} is current`);
     return;
@@ -103,6 +114,7 @@ async function recreateIfStale(stateDir: string, project: ResolvedProject, docke
     warn(`sandbox ${project.sandboxName} kept as it is: ${reasons.join('; ')}`);
     return;
   }
+  await requireHostGitIdentity();
   info(`removing sandbox ${project.sandboxName}`);
   requireOk(await runCommand(['sbx', 'rm', '--force', project.sandboxName]), 'sbx rm');
   await createSandbox(stateDir, project, dockerfileHash, mounts);
@@ -121,28 +133,32 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
   const { mounts, warnings: mountWarnings } = desiredMounts(project.projectRoot, home);
 
   const probe = await stage('probe', async () => {
-    info('asking at once: claude-generic hub, network policy, sandbox list, image store');
-    const started = {
-      claudeGenericHub: detectClaudeGenericHub(),
-      policy: networkPolicyStatus(),
-      exists: sandboxExists(name),
-    };
+    info("asking at once: claude-generic hub, network policy, sandbox list (then the sandbox's kits)");
     for (const w of mountWarnings) warn(w);
-    if (await started.claudeGenericHub) {
+    const [claudeGenericHub, policy, sandbox] = await Promise.all([
+      detectClaudeGenericHub(),
+      networkPolicyStatus(),
+      sandboxExists(name).then(async (exists) => (exists ? { kits: await sandboxKits(name) } : undefined)),
+    ]);
+    if (claudeGenericHub) {
       info(
         "claude-generic's messaging hub runs on this account too (127.0.0.1:8766): its sandboxes' sessions reach " +
           "this sandbox as host sessions, through its stand-ins in Claude's session registry",
       );
     }
     const dockerfileHash = await ensureTemplate(stateDir, project);
-    return { ...started, dockerfileHash };
+    return { policy, sandbox, dockerfileHash };
   });
 
   await stage('provision', async () => {
-    await ensureNetworkPolicyInitialized(await probe.policy);
+    await ensureNetworkPolicyInitialized(probe.policy);
     await applyNetworkAllow(userSettings.sbxNetworkAllow ?? []);
-    if (await probe.exists) await recreateIfStale(stateDir, project, probe.dockerfileHash, mounts);
-    else await createSandbox(stateDir, project, probe.dockerfileHash, mounts);
+    if (probe.sandbox) {
+      await recreateIfStale(stateDir, project, probe.dockerfileHash, mounts, probe.sandbox.kits);
+    } else {
+      await requireHostGitIdentity();
+      await createSandbox(stateDir, project, probe.dockerfileHash, mounts);
+    }
   });
 
   await stage('wake', async () => {

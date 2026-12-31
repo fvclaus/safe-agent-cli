@@ -7,6 +7,7 @@ import { launchLogEntries, resetLaunchLog } from '../src/launch-log.js';
 import { hostPorts } from '../src/host-ports.js';
 import { resolveHomeCopies } from '../src/sbx/lifecycle/copy.js';
 import { staleReasons } from '../src/sbx/lifecycle/lifecycle.js';
+import { parseKits } from '../src/sbx/lifecycle/kits.js';
 import { baseImages } from '../src/sbx/lifecycle/template.js';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_DOCKERFILE, DEFAULT_IMAGE, resolveDockerfile, sandboxNameFor } from '../src/sbx/lifecycle/project.js';
@@ -81,20 +82,36 @@ describe('resolveDockerfile', () => {
 
 describe('staleReasons', () => {
   const mounts = ['/p', '/h/.claude/hooks:ro'];
+  const kits = ['docker.io/sbx/claude:1', 'docker.io/sbx/git-identity:2.0.0'];
 
   test('nothing when image and mounts match the record', () => {
-    expect(staleReasons({ dockerfileHash: 'a', mounts }, 'a', mounts)).toEqual([]);
+    expect(staleReasons({ dockerfileHash: 'a', mounts }, 'a', mounts, kits)).toEqual([]);
   });
 
   test('a missing record is a reason', () => {
-    expect(staleReasons(undefined, 'a', mounts)).toHaveLength(1);
+    expect(staleReasons(undefined, 'a', mounts, kits)).toHaveLength(1);
   });
 
   test('names a changed image and each added or removed mount', () => {
-    const reasons = staleReasons({ dockerfileHash: 'a', mounts }, 'b', ['/p', '/h/shared/hooks:ro']);
+    const reasons = staleReasons({ dockerfileHash: 'a', mounts }, 'b', ['/p', '/h/shared/hooks:ro'], kits);
     expect(reasons).toHaveLength(2);
     expect(reasons[1]).toContain('+/h/shared/hooks:ro');
     expect(reasons[1]).toContain('-/h/.claude/hooks:ro');
+  });
+
+  test('a missing kit is a reason, with or without a record', () => {
+    const lacking = ['docker.io/sbx/claude:1'];
+    expect(staleReasons({ dockerfileHash: 'a', mounts }, 'a', mounts, lacking)[0]).toContain('sbx/git-identity');
+    expect(staleReasons(undefined, 'a', mounts, lacking)).toHaveLength(2);
+  });
+});
+
+describe('parseKits', () => {
+  test('reads the kits of sbx inspect, and tells "none listed" from "no kits"', () => {
+    expect(parseKits('{"kits":["sbx/claude:1"]}')).toEqual(['sbx/claude:1']);
+    expect(parseKits('{"kits":[]}')).toEqual([]);
+    expect(parseKits('{"state":"running"}')).toBeUndefined();
+    expect(parseKits('not json')).toBeUndefined();
   });
 });
 

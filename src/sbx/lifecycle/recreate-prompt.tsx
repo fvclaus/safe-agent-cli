@@ -2,9 +2,9 @@ import React from 'react';
 import { Box, Text, render, useApp, useInput, type Key } from 'ink';
 
 // Asked when the sandbox was created from another image, with other mounts,
-// or without a record. A recreate is the only way to apply either, and it
-// wipes everything in the sandbox outside the mounted project, so Enter does
-// nothing: only an explicit y recreates.
+// without one of the kits, or without a record. A recreate is the only way to
+// apply any of these, and it wipes everything in the sandbox outside the
+// mounted project, so Enter does nothing: only an explicit y recreates.
 
 export type RecreateChoice = 'recreate' | 'keep' | 'abort';
 

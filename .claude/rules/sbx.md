@@ -167,9 +167,12 @@ folder>`), exit (once Claude has exited, adds the sandbox's rtk statistics to th
   writes hooks into the sandbox's settings.json that run `/usr/local/bin/sbx-claude-hook` from the kit's image.
   An image that does not start from that image (directly or through `safe-agent-cli/default`) lacks the
   script, and those hooks fail on every event.
-- A sandbox whose image hash or mounts differ from its record, or that has none, is offered for
-  recreation in a keyboard prompt (`src/sbx/lifecycle/recreate-prompt.tsx`; without a terminal it is kept with
-  a `WARNING:`).
+- Kits (`src/sbx/lifecycle/kits.ts`): every sandbox is created with Docker's `sbx/git-identity`, which copies the
+  host's global git `user.name` and `user.email` into it once, at creation; without it commits are authored by
+  `agent`. The launch stops with an `ERROR:` before creating or removing a sandbox when the host has not set both.
+- A sandbox whose image hash or mounts differ from its record, that has no record, or that lacks a kit (any version
+  counts, per `sbx inspect --json`) is offered for recreation in a keyboard prompt
+  (`src/sbx/lifecycle/recreate-prompt.tsx`; without a terminal it is kept with a `WARNING:`).
 - Every launch adds `localhost` plus `sbxNetworkAllow` to sbx's machine-wide network policy, copies approved
   symlink targets (identical absolute path) and `sbxCopyFiles` (`~`-relative) in, copies the host's
   `enabledPlugins`, `extraKnownMarketplaces`, `model`, `effortLevel`, `statusLine`, `crossSessionInbound`,

@@ -65,8 +65,10 @@ Sandbox: claude-<project folder>-<hash>, created from the first Dockerfile of
   own with FROM safe-agent-cli/default:latest to keep voice working).
   ~/.claude/{agents,commands,rules,hooks,output-styles,workflows} are mounted
   read-only (plus the folders their symlinks point into) and linked into the
-  sandbox's ~/.claude. A sandbox whose image or mounts changed is offered for
-  recreation.
+  sandbox's ~/.claude. It gets your global git user.name and user.email, copied
+  once at creation (Docker's sbx/git-identity kit), so you are the author of
+  commits made in it; without both, no sandbox is created. A sandbox whose
+  image or mounts changed, or that lacks the kit, is offered for recreation.
 
 Every launch also:
   - adds localhost and sbxNetworkAllow to sbx's machine-wide network policy;
