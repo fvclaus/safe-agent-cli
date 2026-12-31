@@ -32,30 +32,38 @@ export function missingKits(existing: readonly string[]): Kit[] {
   return KITS.filter((kit) => !have.has(kitName(kit.ref)));
 }
 
-/** The kits named by the output of `sbx inspect --json`; undefined when it lists none. */
-export function parseKits(inspectJson: string): string[] | undefined {
+export interface ExistingSandbox {
+  kits: string[];
+  /** Whether it holds a clone of the repository (`sbx create --clone`) instead of mounting it. */
+  clone: boolean;
+}
+
+/** Reads the output of `sbx inspect --json`; undefined when it lists no kits. */
+export function parseInspect(inspectJson: string): ExistingSandbox | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(inspectJson);
   } catch {
     return undefined;
   }
-  const kits = typeof parsed === 'object' && parsed !== null ? (parsed as { kits?: unknown }).kits : undefined;
-  return Array.isArray(kits) && kits.every((kit) => typeof kit === 'string') ? kits : undefined;
+  if (typeof parsed !== 'object' || parsed === null) return undefined;
+  const { kits, source_repo_dir: sourceRepo } = parsed as { kits?: unknown; source_repo_dir?: unknown };
+  if (!Array.isArray(kits) || !kits.every((kit) => typeof kit === 'string')) return undefined;
+  return { kits, clone: typeof sourceRepo === 'string' && sourceRepo !== '' };
 }
 
-/** The kits the existing sandbox was created with. Throws when sbx doesn't say: taking them for missing would offer a recreate that wipes the sandbox for nothing. */
-export async function sandboxKits(sandboxName: string): Promise<string[]> {
+/** What the existing sandbox was created with. Throws when sbx doesn't list its kits: taking them for missing would offer a recreate that wipes the sandbox for nothing. */
+export async function inspectSandbox(sandboxName: string): Promise<ExistingSandbox> {
   const result = await runCommand(['sbx', 'inspect', sandboxName, '--json']);
   requireOk(result, `sbx inspect ${sandboxName}`);
-  const kits = parseKits(result.stdout);
-  if (kits === undefined) {
+  const existing = parseInspect(result.stdout);
+  if (existing === undefined) {
     throw new Error(
       `'sbx inspect ${sandboxName} --json' lists no kits, so it is unknown which ones the sandbox has. ` +
         `Update sbx, or remove the sandbox with 'sbx rm ${sandboxName}' so that the next launch creates it afresh.`,
     );
   }
-  return kits;
+  return existing;
 }
 
 /** Stops the launch when the host has no global git name or email: the git-identity kit makes `sbx create` fail then. Called before an outdated sandbox is removed, which would otherwise be gone without a replacement. */

@@ -7,8 +7,9 @@ import { ok } from './stage-log.js';
 
 // Two kinds of host files are copied into the sandbox on every launch, one
 // way, and a failure stops the launch (they were asked for explicitly):
-//  - approved project symlink targets, to the identical absolute path, since
-//    the project is mounted at its host path and the link names that path;
+//  - what the host steps list (approved project symlink targets, in clone mode
+//    also the local files the clone lacks), to the identical absolute path,
+//    since the project is at its host path and the links name that path;
 //  - sbxCopyFiles entries, `~/...` on the host to `~/...` in the sandbox,
 //    since a command like `node ~/shared-work/claude/statusline.ts` expands
 //    `~` to the sandbox user's home there.
@@ -54,9 +55,9 @@ async function pushFile(sandboxName: string, hostPath: string, dest: string): Pr
   await copyIntoSandbox(sandboxName, realpathSync(hostPath), dest);
 }
 
-export async function copySymlinkTargets(sandboxName: string, targets: readonly string[]): Promise<void> {
-  for (const target of targets) await pushFile(sandboxName, target, target);
-  ok(`copied ${targets.length} symlink target(s): ${targets.join(', ')}`);
+export async function copyToSamePath(sandboxName: string, paths: readonly string[]): Promise<void> {
+  for (const path of paths) await pushFile(sandboxName, path, path);
+  ok(`copied ${paths.length} host file(s) to the same path: ${paths.join(', ')}`);
 }
 
 export async function copyHomeFiles(sandboxName: string, files: readonly HomeCopy[]): Promise<void> {

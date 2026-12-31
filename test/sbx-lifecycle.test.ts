@@ -8,7 +8,7 @@ import { hostPorts } from '../src/host-ports.js';
 import { resolveHomeCopies } from '../src/sbx/lifecycle/copy.js';
 import { staleReasons } from '../src/sbx/lifecycle/lifecycle.js';
 import { shareClipboard } from '../src/sbx/lifecycle/clipboard.js';
-import { parseKits } from '../src/sbx/lifecycle/kits.js';
+import { parseInspect } from '../src/sbx/lifecycle/kits.js';
 import { assertLimitsFitHost } from '../src/sbx/lifecycle/limits.js';
 import { baseImages } from '../src/sbx/lifecycle/template.js';
 import { readFileSync } from 'node:fs';
@@ -42,10 +42,13 @@ describe('sandboxNameFor', () => {
     expect(sandboxNameFor('/other/place/My App')).not.toBe(name);
   });
 
-  test('stays within sbx limits for long folder names', () => {
-    const name = sandboxNameFor(`/x/${'a'.repeat(100)}`);
-    expect(name.length).toBeLessThanOrEqual(63);
-    expect(name).toMatch(/^[a-z0-9-]+$/);
+  test('stays within sbx limits for long folder names, with the longest --name whole at its end', () => {
+    const folder = `/x/${'a'.repeat(100)}`;
+    expect(sandboxNameFor(folder)).toMatch(/^claude-a{48}-[0-9a-f]{6}$/);
+    const suffix = 'n'.repeat(32);
+    const name = sandboxNameFor(folder, suffix);
+    expect(name).toHaveLength(63);
+    expect(name).toEndWith(`--${suffix}`);
   });
 });
 
@@ -136,12 +139,12 @@ describe('sandbox limits', () => {
   });
 });
 
-describe('parseKits', () => {
-  test('reads the kits of sbx inspect, and tells "none listed" from "no kits"', () => {
-    expect(parseKits('{"kits":["sbx/claude:1"]}')).toEqual(['sbx/claude:1']);
-    expect(parseKits('{"kits":[]}')).toEqual([]);
-    expect(parseKits('{"state":"running"}')).toBeUndefined();
-    expect(parseKits('not json')).toBeUndefined();
+describe('parseInspect', () => {
+  test('reads the kits, tells "none listed" from "no kits", and recognises a clone', () => {
+    expect(parseInspect('{"kits":["sbx/claude:1"]}')).toEqual({ kits: ['sbx/claude:1'], clone: false });
+    expect(parseInspect('{"kits":[],"source_repo_dir":"/p"}')).toEqual({ kits: [], clone: true });
+    expect(parseInspect('{"state":"running"}')).toBeUndefined();
+    expect(parseInspect('not json')).toBeUndefined();
   });
 });
 
@@ -179,6 +182,7 @@ describe('parseArgs', () => {
       command: 'launch',
       skipSettingsSchema: false,
       skipUpdate: true,
+      clone: false,
       claudeArgs: ['--continue', '--', 'x'],
     });
   });
@@ -189,7 +193,17 @@ describe('parseArgs', () => {
   });
 
   test('rejects unknown switches', () => {
-    expect(() => parseArgs(['--clone'])).toThrow('unrecognized argument: --clone');
+    expect(() => parseArgs(['--voice'])).toThrow('unrecognized argument: --voice');
+  });
+
+  test('--name picks a sandbox, and --clone needs it', () => {
+    expect(parseArgs(['--clone', '--name', 'fix-1'])).toMatchObject({ clone: true, name: 'fix-1' });
+    expect(parseArgs(['shell', '--name=fix-1'])).toMatchObject({ command: 'shell', clone: false, name: 'fix-1' });
+    expect(() => parseArgs(['--clone'])).toThrow('--clone needs --name');
+    for (const name of ['', '-x', 'x-', 'X', 'a b', 'n'.repeat(33)]) {
+      expect(() => parseArgs(['--name', name])).toThrow('--name takes');
+    }
+    expect(() => parseArgs(['--name'])).toThrow('--name takes');
   });
 });
 

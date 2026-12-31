@@ -1,25 +1,31 @@
 #!/usr/bin/env bun
 import { SKIP_UPDATE_FLAG } from '../claude-update.js';
 import { SKIP_SETTINGS_SCHEMA_FLAG } from '../claude-settings-validation.js';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { log, logFatal } from '../launch-log.js';
 import { hostPorts } from '../host-ports.js';
 import { runHostSteps } from '../sbx/host-steps.js';
 import { sbxProjectRoot } from '../sbx/project-root.js';
 import { ensureSbxDaemon } from '../sbx/lifecycle/daemon.js';
-import { afterClaude, launchClaude, openShell, prepareSandbox } from '../sbx/lifecycle/lifecycle.js';
-import { resolveProject } from '../sbx/lifecycle/project.js';
+import { afterClaude, isCloneSandbox, launchClaude, openShell, prepareSandbox } from '../sbx/lifecycle/lifecycle.js';
+import { assertSandboxSuffix, resolveProject, sandboxNameFor } from '../sbx/lifecycle/project.js';
 import { runHub } from '../sbx/messaging/bridge.js';
 
 interface Args {
   command: 'launch' | 'shell';
   skipSettingsSchema: boolean;
   skipUpdate: boolean;
+  /** Which of the project's sandboxes; the unnamed one without it. */
+  name?: string;
+  /** Work on a private clone of the repository. */
+  clone: boolean;
   /** Everything after `--`, passed on to claude. */
   claudeArgs: string[];
 }
 
 export function parseArgs(argv: readonly string[]): Args | 'help' {
-  const args: Args = { command: 'launch', skipSettingsSchema: false, skipUpdate: false, claudeArgs: [] };
+  const args: Args = { command: 'launch', skipSettingsSchema: false, skipUpdate: false, clone: false, claudeArgs: [] };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--') {
@@ -28,6 +34,9 @@ export function parseArgs(argv: readonly string[]): Args | 'help' {
     }
     if (a === SKIP_SETTINGS_SCHEMA_FLAG) args.skipSettingsSchema = true;
     else if (a === SKIP_UPDATE_FLAG) args.skipUpdate = true;
+    else if (a === '--clone') args.clone = true;
+    else if (a === '--name') args.name = argv[++i] ?? '';
+    else if (a?.startsWith('--name=')) args.name = a.slice('--name='.length);
     else if (a === '--help' || a === '-h') return 'help';
     else if (a === 'shell' && i === 0) args.command = 'shell';
     else throw new Error(`unrecognized argument: ${a}\nUse '--' to pass arguments to claude.`);
@@ -35,13 +44,17 @@ export function parseArgs(argv: readonly string[]): Args | 'help' {
   if (args.command === 'shell' && args.claudeArgs.length > 0) {
     throw new Error("'shell' takes no arguments after '--'");
   }
+  if (args.name !== undefined) assertSandboxSuffix(args.name);
+  if (args.clone && args.name === undefined) {
+    throw new Error('--clone needs --name, one sandbox per piece of work, e.g. --clone --name fix-login');
+  }
   return args;
 }
 
 function printHelp(): void {
   const ports = hostPorts();
-  process.stdout.write(`Usage: sbx-claude-code [--skip-settings-schema] [--skip-update] [-- <claude args...>]
-       sbx-claude-code shell [--skip-settings-schema] [--skip-update]
+  process.stdout.write(`Usage: sbx-claude-code [options] [-- <claude args...>]
+       sbx-claude-code shell [options]
 
 Runs Claude Code in an sbx (Docker Sandboxes) microVM for the project the
 current folder belongs to (the nearest folder with a .git entry, else the
@@ -49,6 +62,14 @@ current folder), creating and maintaining the sandbox itself.
 
   shell                     Prepare the sandbox as for a launch, then open bash
                             in it instead of Claude.
+  --name <name>             Use a sandbox of its own, claude-<project folder>-<hash>--<name>,
+                            next to the project's unnamed one (a-z, 0-9 and '-').
+  --clone                   With --name: create the sandbox on a private clone of
+                            the repository instead of mounting it. The clone holds
+                            the last commit only; your checkout stays untouched.
+                            Get the agent's commits with
+                            git fetch sandbox-<sandbox name>. Later launches
+                            with the same --name use the clone without --clone.
   --skip-settings-schema    Skip validating the Claude settings files against
                             the schemastore schema (JSON syntax is still checked).
   --skip-update             Skip \`claude update\` inside the sandbox (otherwise it
@@ -64,7 +85,7 @@ validation, the GitHub check, the list of dangling git worktrees (asks GitHub
 through the host's gh), sandbox.enabled: false, effortLevel/model seeding, the
 project symlink scan, CLAUDE.local.md generation and the skill store check.
 
-Sandbox: claude-<project folder>-<hash>, created from the first Dockerfile of
+Sandbox: claude-<project folder>-<hash>[--<name>], created from the first Dockerfile of
   <project>/sbx/Dockerfile, sbxDockerfile in ~/.config/safe-agent-cli/settings.json,
   or the built-in minimal one (tagged safe-agent-cli/default:latest; start your
   own with FROM safe-agent-cli/default:latest to keep voice working).
@@ -74,12 +95,13 @@ Sandbox: claude-<project folder>-<hash>, created from the first Dockerfile of
   once at creation (Docker's sbx/git-identity kit), so you are the author of
   commits made in it; without both, no sandbox is created. sbxMemory
   (e.g. "8g") and sbxCpus in settings.json limit what it may use of the host. A
-  sandbox whose image, mounts or limits changed, or that lacks the kit, is
-  offered for recreation.
+  sandbox whose image, mounts or limits changed, or that lacks the kit or the
+  clone, is offered for recreation.
 
 Every launch also:
   - adds localhost and sbxNetworkAllow to sbx's machine-wide network policy;
-  - copies approved symlink targets and sbxCopyFiles into the sandbox;
+  - copies approved symlink targets and sbxCopyFiles into the sandbox, into a
+    clone also CLAUDE.local.md and .claude/settings.local.json;
   - copies the host's enabledPlugins, extraKnownMarketplaces, model,
     effortLevel, statusLine, crossSessionInbound, outputStyle,
     autoMemoryEnabled and tui into the sandbox's settings.json, installs the
@@ -119,19 +141,25 @@ async function main(): Promise<void> {
   }
   // Before the host steps, whose GitHub check is the launch's first other sbx command.
   await ensureSbxDaemon();
-  const { copies, userSettings, rtk } = await runHostSteps({
+  const projectRoot = sbxProjectRoot();
+  if (args.clone && !existsSync(join(projectRoot, '.git'))) throw new Error(`--clone needs a git repository, and ${projectRoot} is none`);
+  const sandboxName = sandboxNameFor(projectRoot, args.name);
+  const clone = args.clone || (await isCloneSandbox(sandboxName));
+  if (clone) log('info', `sandbox ${sandboxName} works on its own clone of ${projectRoot}`);
+  const { copyPaths, userSettings, rtk } = await runHostSteps({
     skipSettingsSchema: args.skipSettingsSchema,
     log,
-    projectRoot: sbxProjectRoot(),
+    projectRoot,
+    clone,
     workDir: process.cwd(),
     interactive: Boolean(process.stdin.isTTY),
     stopWithoutTerminal: false,
   });
-  const project = resolveProject(userSettings.sbxDockerfile);
+  const project = resolveProject(userSettings.sbxDockerfile, { sandboxName, clone });
   const prepared = await prepareSandbox({
     project,
     userSettings,
-    symlinkTargets: copies.map((c) => c.target),
+    copyPaths,
     ...(rtk.kind === 'ready' && { rtkBinary: rtk.binary }),
     skipUpdate: args.skipUpdate,
   });

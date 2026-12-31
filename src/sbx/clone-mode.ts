@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import type { SymlinkCandidate } from './symlink-scan.js';
 
-// Clone mode (claude-sbx's `clone` command, see da-sbx-extension.ts): sbx runs the agent on a private
+// Clone mode (`sbx-claude-code --clone --name X`, and claude-sbx's `clone` command, see
+// da-sbx-extension.ts): sbx runs the agent on a private
 // clone of the host repository instead of bind-mounting it. The clone lives on
 // its own volume, mounted at the project's host path, and holds the committed
 // HEAD only; the host checkout is mounted read-only at /run/sandbox/source.

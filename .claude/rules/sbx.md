@@ -133,14 +133,14 @@ Without a terminal (a worker the orchestrator starts) every question stops the l
 not-yet-approved symlink. Running `sbx-claude-code` once from a terminal in that folder answers them. claude-sbx shows
 only an error's message, so the commands that fix it (see `ErrorWithFixCommands`) are appended to it.
 
-Clone mode (`claude-sbx clone`, `src/sbx/clone-mode.ts`): sbx clones the repository onto the sandbox's own
+Clone mode (`claude-sbx clone` and `sbx-claude-code --clone`, `src/sbx/clone-mode.ts`): sbx clones the repository onto the sandbox's own
 volume, mounted at the project's host path, and mounts the host checkout read-only at `/run/sandbox/source`.
 The clone holds the committed `HEAD` only, so the host steps also copy the project root's `CLAUDE.local.md` and
 `.claude/settings.local.json` in (host wins: changes made to them in the sandbox are overwritten on the next
 launch), and copy an approved symlink that git does not track to its own path (it is not in the clone; a
 tracked one keeps its target copied, since copying its own path would turn it into a regular file there).
 Uncommitted host changes and copied files git does not ignore are a `WARNING:`. The agent's commits come back
-through the `sandbox-<name>` remote on the host. `sbx-claude-code` has no clone mode.
+through the `sandbox-<name>` remote on the host.
 
 ## sbx launches with the built-in lifecycle (`sbx-claude-code`)
 
@@ -156,7 +156,8 @@ folder>`), exit (once Claude has exited, adds the sandbox's rtk statistics to th
   otherwise start it with this launch's environment: it outlives the launch, and a proxy variable naming a proxy that
   ends with the session (safe-chain's, for one) would cut every sandbox off. `HTTP_PROXY`, `HTTPS_PROXY` and
   `ALL_PROXY` are left out. A running daemon is left alone; `sbx daemon restart` frees one with a dead proxy.
-- Sandbox `claude-<project folder>-<6 hex of the root path>` (`src/sbx/lifecycle/project.ts`), created with
+- Sandbox `claude-<project folder>-<6 hex of the root path>`, with `--name X` followed by `--X`
+  (`src/sbx/lifecycle/project.ts`), created with
   `--skills readwrite` and the mounts of `src/sbx/lifecycle/mounts.ts`: the project, the read-only
   `~/.claude/{agents,commands,rules,hooks,output-styles,workflows}` (linked into the sandbox's `~/.claude`), and
   the parent folder of every symlink target directly inside those.
@@ -174,6 +175,10 @@ folder>`), exit (once Claude has exited, adds the sandbox's rtk statistics to th
 - Kits (`src/sbx/lifecycle/kits.ts`): every sandbox is created with Docker's `sbx/git-identity`, which copies the
   host's global git `user.name` and `user.email` into it once, at creation; without it commits are authored by
   `agent`. The launch stops with an `ERROR:` before creating or removing a sandbox when the host has not set both.
+- `--clone` needs `--name` and a git repository. `sbx inspect` tells a clone apart (`source_repo_dir`), so a later launch
+  with the same `--name` uses it without the flag. A sandbox created without it has to be recreated; declining that, or having no
+  terminal to ask on, stops the launch, so that Claude never works on the checkout when a clone was asked for. The
+  recreate prompt warns when the sandbox holds a clone, since unfetched commits go with it.
 - Limits (`src/sbx/lifecycle/limits.ts`): `sbxMemory` and `sbxCpus` become `sbx create --memory`/`--cpus`; unset means
   sbx's defaults. More than the host has is an `ERROR:` before anything starts.
 - A sandbox whose image hash, mounts or limits differ from its record, that has no record, or that lacks a kit (any

@@ -2,9 +2,9 @@ import React from 'react';
 import { Box, Text, render, useApp, useInput, type Key } from 'ink';
 
 // Asked when the sandbox was created from another image, with other mounts or
-// limits, without one of the kits, or without a record. A recreate is the only
-// way to apply any of these, and it wipes everything in the sandbox outside the
-// mounted project, so Enter does nothing: only an explicit y recreates.
+// limits, without one of the kits, without a record, or without the clone that
+// --clone asks for. A recreate is the only way to apply any of these, and it
+// wipes everything in the sandbox outside the mounted project, so Enter does nothing: only an explicit y recreates.
 
 export type RecreateChoice = 'recreate' | 'keep' | 'abort';
 
@@ -20,18 +20,24 @@ export function recreateKey(input: string, key: Partial<Key>): RecreateChoice | 
 export interface RecreatePromptProps {
   sandboxName: string;
   reasons: string[];
+  /** The sandbox holds a clone of the repository, which a recreate deletes. */
+  holdsClone: boolean;
+  /** Whether the launch can go on with the sandbox as it is. */
+  canKeep: boolean;
 }
 
 const RecreatePrompt: React.FC<RecreatePromptProps & { onChoice: (choice: RecreateChoice) => void }> = ({
   sandboxName,
   reasons,
+  holdsClone,
+  canKeep,
   onChoice,
 }) => {
   const { exit } = useApp();
   useInput((input, key) => {
     const choice = recreateKey(input, key);
     if (choice === undefined) return;
-    onChoice(choice);
+    onChoice(choice === 'keep' && !canKeep ? 'abort' : choice);
     exit();
   });
   return (
@@ -43,11 +49,19 @@ const RecreatePrompt: React.FC<RecreatePromptProps & { onChoice: (choice: Recrea
         ))}
       </Box>
       <Text dimColor>
-        Recreating deletes everything in the sandbox outside the mounted project: packages installed at runtime,
-        the sandbox's ~/.claude (session history, plugin cache, MCP registrations) and anything else written there.
-        Project files live on the host and are not affected.
+        Recreating deletes everything in the sandbox{holdsClone ? '' : ' outside the mounted project'}: packages installed
+        at runtime, the sandbox's ~/.claude (session history, plugin cache, MCP registrations) and anything else written
+        there.{holdsClone ? '' : ' Project files live on the host and are not affected.'}
       </Text>
-      <Text dimColor>y recreate and launch · n keep it as it is and launch · Esc/Ctrl+C abort</Text>
+      {holdsClone && (
+        <Text color="yellow">
+          That includes its clone of the repository, with every commit and change you have not fetched. To fetch the
+          commits first: git fetch sandbox-{sandboxName}
+        </Text>
+      )}
+      <Text dimColor>
+        {canKeep ? 'y recreate and launch · n keep it as it is and launch · Esc/Ctrl+C abort' : 'y recreate and launch · n/Esc/Ctrl+C abort'}
+      </Text>
     </Box>
   );
 };

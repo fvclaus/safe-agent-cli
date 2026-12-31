@@ -20,6 +20,8 @@ export interface ResolvedProject {
   /** The folder Claude starts in. */
   launchDir: string;
   sandboxName: string;
+  /** sbx works on a private clone of the repository instead of the mounted project — see ../clone-mode.ts. */
+  clone: boolean;
   tier: DockerfileTier;
   dockerfile: string;
   image: string;
@@ -37,11 +39,28 @@ export function sanitizeName(name: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
-/** `claude-<folder>-<6 hex of the root path>`: two projects with the same folder name get different sandboxes. */
-export function sandboxNameFor(projectRoot: string): string {
-  // sbx names are at most 63 characters: 'claude-' + folder + '-' + 6 hex.
-  const folder = sanitizeName(basename(projectRoot)).slice(0, 48).replace(/-+$/, '') || 'project';
-  return `claude-${folder}-${shortHash(projectRoot, 6)}`;
+/** Of a sandbox name, so that part of the folder name still fits in front of it. */
+const MAX_NAME_LENGTH = 32;
+
+/** Throws unless `name` (of --name) can end a sandbox name. */
+export function assertSandboxSuffix(name: string): void {
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(name) || name.length > MAX_NAME_LENGTH) {
+    throw new Error(
+      `--name takes up to ${MAX_NAME_LENGTH} characters of a-z, 0-9 and '-', without a '-' at either end (got '${name}')`,
+    );
+  }
+}
+
+/**
+ * `claude-<folder>-<6 hex of the root path>`, with --name followed by `--<name>`: two projects with the same folder
+ * name get different sandboxes, and the sandboxes of one project list together.
+ */
+export function sandboxNameFor(projectRoot: string, name?: string): string {
+  const suffix = `-${shortHash(projectRoot, 6)}${name === undefined ? '' : `--${name}`}`;
+  // sbx names are at most 63 characters.
+  const room = 63 - 'claude-'.length - suffix.length;
+  const folder = sanitizeName(basename(projectRoot)).slice(0, Math.min(48, room)).replace(/-+$/, '') || 'project';
+  return `claude-${folder}${suffix}`;
 }
 
 /** The Dockerfile tiers, first match wins: the project's `sbx/Dockerfile`, the user's `sbxDockerfile`, the default. */
@@ -64,7 +83,11 @@ export function resolveDockerfile(
   return { tier: 'default', dockerfile: DEFAULT_DOCKERFILE, image: DEFAULT_IMAGE };
 }
 
-export function resolveProject(sbxDockerfile: string | undefined, cwd: string = process.cwd()): ResolvedProject {
+export function resolveProject(
+  sbxDockerfile: string | undefined,
+  { sandboxName, clone }: Pick<ResolvedProject, 'sandboxName' | 'clone'>,
+  cwd: string = process.cwd(),
+): ResolvedProject {
   const projectRoot = sbxProjectRoot(cwd);
-  return { projectRoot, launchDir: cwd, sandboxName: sandboxNameFor(projectRoot), ...resolveDockerfile(projectRoot, sbxDockerfile) };
+  return { projectRoot, launchDir: cwd, sandboxName, clone, ...resolveDockerfile(projectRoot, sbxDockerfile) };
 }

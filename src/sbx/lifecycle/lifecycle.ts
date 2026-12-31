@@ -9,10 +9,10 @@ import { resolveMicrophoneConsent } from '../microphone-consent.js';
 import { promptMicrophone } from '../microphone-prompt.js';
 import { pulseServer, voiceReadyInSandbox } from '../voice.js';
 import { shareClipboard } from './clipboard.js';
-import { copyHomeFiles, copySymlinkTargets, resolveHomeCopies } from './copy.js';
+import { copyHomeFiles, copyToSamePath, resolveHomeCopies } from './copy.js';
 import { applyKeybindings, linkGlobalConfig, updateClaudeInSandbox } from './host-sync.js';
 import { installLaunchLogPlugin, launchLogEnvArgs, pushLaunchLog, sandboxLaunchLogPaths } from './launch-log-sbx.js';
-import { kitFlags, KITS, missingKits, requireHostGitIdentity, sandboxKits } from './kits.js';
+import { type ExistingSandbox, inspectSandbox, kitFlags, KITS, missingKits, requireHostGitIdentity } from './kits.js';
 import { assertLimitsFitHost, limitChanges, limitFlags } from './limits.js';
 import { desiredMounts } from './mounts.js';
 import { applyNetworkAllow, ensureNetworkPolicyInitialized, networkPolicyStatus } from './network-policy.js';
@@ -42,8 +42,8 @@ import { installRtkPlugin, RTK_PLUGIN_ENV, rtkHookCommand } from '../rtk-sbx.js'
 export interface LifecycleOptions {
   project: ResolvedProject;
   userSettings: UserSettings;
-  /** Approved project symlink targets, copied to the identical absolute path. */
-  symlinkTargets: string[];
+  /** Host files copied to the identical absolute path, as the host steps list them. */
+  copyPaths: string[];
   /** The host's rtk binary, when rtk goes into the sandbox — see ../rtk-sbx.ts. */
   rtkBinary?: string;
   skipUpdate: boolean;
@@ -62,6 +62,11 @@ async function sandboxExists(name: string): Promise<boolean> {
   const result = await runCommand(['sbx', 'ls', '-q']);
   requireOk(result, 'sbx ls');
   return result.stdout.split('\n').some((line) => line.trim() === name);
+}
+
+/** Whether the sandbox exists and holds a clone of the repository. */
+export async function isCloneSandbox(name: string): Promise<boolean> {
+  return (await sandboxExists(name)) && (await inspectSandbox(name)).clone;
 }
 
 /** Why an existing sandbox no longer matches what this launch would create it from; empty when it does. `kits` are the ones it has. */
@@ -93,7 +98,7 @@ async function createSandbox(stateDir: string, project: ResolvedProject, spec: S
   requireOk(
     await runCommand([
       'sbx', 'create', '--skills', 'readwrite', '--name', project.sandboxName, '--template', project.image, ...limits,
-      'claude', ...kitFlags(), ...spec.mounts,
+      ...(project.clone ? ['--clone'] : []), 'claude', ...kitFlags(), ...spec.mounts,
     ]),
     'sbx create',
   );
@@ -105,18 +110,26 @@ async function recreateIfStale(
   stateDir: string,
   project: ResolvedProject,
   spec: SandboxSpec,
-  kits: readonly string[],
+  existing: ExistingSandbox,
 ): Promise<void> {
-  const reasons = staleReasons(readSandboxRecord(stateDir, project.sandboxName), spec, kits);
+  // Asked to work on a clone, Claude must never start on the mounted checkout instead.
+  const canKeep = existing.clone || !project.clone;
+  const reasons = [
+    ...(canKeep ? [] : ['it was created without --clone; sbx can clone the repository at create time only']),
+    ...staleReasons(readSandboxRecord(stateDir, project.sandboxName), spec, existing.kits),
+  ];
   if (reasons.length === 0) {
     ok(`sandbox ${project.sandboxName} is current`);
     return;
   }
   if (!process.stdin.isTTY) {
+    if (!canKeep) {
+      throw new Error(`sandbox ${project.sandboxName} can't be used with --clone (${reasons.join('; ')}); launch from a terminal to recreate it`);
+    }
     warn(`sandbox ${project.sandboxName} is out of date (${reasons.join('; ')}); kept as it is, since no terminal can confirm a recreate`);
     return;
   }
-  const choice = await promptRecreate({ sandboxName: project.sandboxName, reasons });
+  const choice = await promptRecreate({ sandboxName: project.sandboxName, reasons, holdsClone: existing.clone, canKeep });
   if (choice === 'abort') throw new Error('aborted');
   if (choice === 'keep') {
     warn(`sandbox ${project.sandboxName} kept as it is: ${reasons.join('; ')}`);
@@ -143,12 +156,12 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
   const { mounts, warnings: mountWarnings } = desiredMounts(project.projectRoot, home);
 
   const probe = await stage('probe', async () => {
-    info("asking at once: claude-generic hub, network policy, sandbox list (then the sandbox's kits)");
+    info("asking at once: claude-generic hub, network policy, sandbox list (then what the sandbox was created with)");
     for (const w of mountWarnings) warn(w);
     const [claudeGenericHub, policy, sandbox] = await Promise.all([
       detectClaudeGenericHub(),
       networkPolicyStatus(),
-      sandboxExists(name).then(async (exists) => (exists ? { kits: await sandboxKits(name) } : undefined)),
+      sandboxExists(name).then(async (exists) => (exists ? inspectSandbox(name) : undefined)),
     ]);
     if (claudeGenericHub) {
       info(
@@ -165,7 +178,7 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
     await applyNetworkAllow(userSettings.sbxNetworkAllow ?? []);
     const spec: SandboxSpec = { dockerfileHash: probe.dockerfileHash, mounts, ...limits };
     if (probe.sandbox) {
-      await recreateIfStale(stateDir, project, spec, probe.sandbox.kits);
+      await recreateIfStale(stateDir, project, spec, probe.sandbox);
     } else {
       await requireHostGitIdentity();
       await createSandbox(stateDir, project, spec);
@@ -209,7 +222,7 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
         else await updateClaudeInSandbox(stateDir, name);
       }],
       ['copies', async () => {
-        if (options.symlinkTargets.length > 0) await copySymlinkTargets(name, options.symlinkTargets);
+        if (options.copyPaths.length > 0) await copyToSamePath(name, options.copyPaths);
         if (homeCopies.length > 0) await copyHomeFiles(name, homeCopies);
       }],
       ['host settings', async () => planHostSettings(plan, hostSettings)],
@@ -243,10 +256,12 @@ export async function launchClaude(prepared: PreparedSandbox, project: ResolvedP
     'launch',
     async () => {
       const cmd = [
-        'sbx', 'run', '--name', prepared.sandboxName, '-w', project.launchDir, ...prepared.envArgs, 'claude',
+        // sbx refuses --clone for a sandbox that is not a clone.
+        'sbx', 'run', ...(project.clone ? ['--clone'] : []), '--name', prepared.sandboxName, '-w', project.launchDir, ...prepared.envArgs, 'claude',
         ...(claudeArgs.length > 0 ? ['--', ...claudeArgs] : []),
       ];
       info(cmd.join(' '));
+      if (project.clone) info(`clone: to get the agent's commits, run on the host: git fetch sandbox-${prepared.sandboxName}`);
       await pushLaunchLog(prepared.sandboxName);
       return runInherit(cmd);
     },
