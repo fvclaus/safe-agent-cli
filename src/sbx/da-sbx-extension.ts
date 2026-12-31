@@ -15,12 +15,36 @@ import { collectRtkGain } from './rtk-gain.js';
 import { hostRtk, installRtkPlugin, RTK_PLUGIN_ENV, rtkHookCommand, rtkHookGroup, type HostRtk } from './rtk-sbx.js';
 import { requireOk, runCommand } from './lifecycle/sbx-cli.js';
 
-// safe-agent-cli as an extension of claude-sbx, the sandbox launcher of the
-// infrastructure repo. claude-sbx loads the module named by "extension" in
-// ~/.config/da-sbx/config.json and calls its extension points; one that throws stops the
-// launch. claude-sbx owns the sandbox (name, image, clone mode, mounts) and
-// starts Claude in the project root, so the host steps write the project
-// root's CLAUDE.local.md and .claude/settings.local.json.
+// safe-agent-cli as an extension of claude-sbx.
+//
+// Two launchers run Claude Code in an sbx sandbox, and only one is extensible:
+//
+// - claude-sbx is Developer Akademie's launcher. It lives in another repo,
+//   https://github.com/Developer-Akademie-GmbH/infrastructure (internal), in
+//   the sbx/ folder (entry point claude-generic.ts, contract
+//   src/extension.ts). Several people use it, so what only one of them wants
+//   goes into that person's extension instead of the launcher.
+// - sbx-claude-code (src/commands/sbx-claude-code.ts) is this repo's own
+//   launcher. It neither needs claude-sbx nor loads this file. It has no
+//   extension mechanism on purpose: it has a single user, so whatever is
+//   missing is changed in the launcher itself.
+//
+// This file is the first launcher's plug-in, not an extension point of this
+// repo. It gives a claude-sbx launch what sbx-claude-code does on its own:
+// the host steps (host-steps.ts), the launch-log mod, rtk and Lavish.
+//
+// claude-sbx loads the module named by "extension" in
+// ~/.config/da-sbx/config.json and calls four functions of it, in this order:
+//   prepare       on the host, before the sandbox is touched: the host steps;
+//                 returns the files to copy into the sandbox
+//   sandboxSetup  sandbox running: rtk and the Lavish port; returns settings
+//                 for the sandbox's settings.json
+//   beforeLaunch  right before Claude starts: writes the launch log
+//   afterSession  Claude has exited: collects the rtk statistics
+// `claude-sbx shell` calls sandboxSetup only. One of the first three that
+// throws stops the launch. claude-sbx owns the sandbox (name, image, clone
+// mode, mounts) and starts Claude in the project root, so the host steps write
+// the project root's CLAUDE.local.md and .claude/settings.local.json.
 //
 // Without a terminal (a worker the orchestrator starts) every question the
 // host steps would ask stops the launch, naming the fix: launch once from a
