@@ -11,18 +11,16 @@ export interface MsgNodeOptions {
   version: string;
   /** "host" for the hub, the sandbox name for a spoke. */
   location: string;
-  listenHost: string;
-  listenPort: number;
-  /** Where a spoke reaches the hub. */
+  /** The hub's address: where the hub listens, and where a spoke reaches it. */
   hubHost: string;
   hubPort: number;
-  /** Hub only: one <sandbox>.json ({ hostPort }) per registered sandbox. */
-  registryDir: string;
+  /** This node's private directory for stand-in sockets; empty means msgMirrorDir. */
+  mirrorDir: string;
   /** Lists this node's stand-in sockets and registry entries, so a successor can remove those of a crashed one. */
   mirrorsFile: string;
   pollMs: number;
   staleMs: number;
-  /** Hub only: exit after this long without a reachable sandbox. */
+  /** Hub only: exit after this long without a connected sandbox. */
   idleExitMs: number;
 }
 
@@ -42,15 +40,15 @@ export function msgMirrorDir(uid: number): string {
   return `/tmp/safe-agent-cli-msg-${uid}`;
 }
 
-/** Splits a connection's first line off the bytes received so far; null until the newline has arrived. */
-export function msgSplitHeader(received: Uint8Array): { line: string; rest: Uint8Array } | null {
+/** Splits the first line off the bytes received so far; null until its newline has arrived. */
+function msgSplitLine(received: Uint8Array): { line: string; rest: Uint8Array } | null {
   const end = received.indexOf(10);
   if (end < 0) return null;
   return { line: new TextDecoder().decode(received.subarray(0, end)).trim(), rest: received.subarray(end + 1) };
 }
 
 /** A registry entry without what ties it to its process and socket: the part a stand-in's entry copies. */
-export function msgSessionInfo(entry: Record<string, unknown>): Record<string, unknown> {
+function msgSessionInfo(entry: Record<string, unknown>): Record<string, unknown> {
   const info: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(entry)) {
     if (key !== 'pid' && key !== 'procStart' && key !== 'pidDomain' && key !== 'messagingSocketPath') info[key] = value;
@@ -81,6 +79,7 @@ export function messagingNode(opts: MsgNodeOptions, hooks: MsgNodeHooks = {}): v
   const fs: typeof import('node:fs') = require('node:fs');
   const os: typeof import('node:os') = require('node:os');
   const childProcess: typeof import('node:child_process') = require('node:child_process');
+  const crypto: typeof import('node:crypto') = require('node:crypto');
   type Socket = import('node:net').Socket;
   interface Mirror {
     server: import('node:net').Server;
@@ -90,12 +89,13 @@ export function messagingNode(opts: MsgNodeOptions, hooks: MsgNodeHooks = {}): v
     entryText: string;
   }
   interface SandboxState {
-    hostPort: number;
+    /** The connection its spoke opened for our requests; null while there is none. */
+    link: Socket | null;
     sessions: MsgSession[];
-    mirrorDir: string | null;
+    mirrorDir: string;
+    version: string;
     error: string | null;
     lastOkAt: number;
-    version?: string;
   }
 
   // The last lines are also kept in memory for the LOG command: a spoke's log file lives inside its sandbox.
@@ -118,7 +118,7 @@ export function messagingNode(opts: MsgNodeOptions, hooks: MsgNodeHooks = {}): v
   const nameOf = (session: MsgSession) => String(session.info?.['name'] ?? '?');
   const reply = (socket: Socket, value: unknown) => socket.end(`${JSON.stringify(value)}\n`);
 
-  const mirrorDir = msgMirrorDir(process.getuid?.() ?? 0);
+  const mirrorDir = opts.mirrorDir || msgMirrorDir(process.getuid?.() ?? 0);
   const sessionsDir = `${process.env['CLAUDE_CONFIG_DIR'] || `${os.homedir()}/.claude`}/sessions`;
   let sessions: MsgSession[] = [];
   const mirrors = new Map<string, Mirror>();
@@ -419,10 +419,11 @@ export function messagingNode(opts: MsgNodeOptions, hooks: MsgNodeHooks = {}): v
         deliver(Buffer.from(self.rewrite(lines)));
       },
       end() {
+        if (ended) return;
+        ended = true;
         if (self.rewrite && partial.length > 0) deliver(Buffer.from(self.rewrite(partial.toString('utf8'))));
         partial = Buffer.alloc(0);
-        if (dest) dest.end();
-        else ended = true;
+        dest?.end();
       },
       to(target) {
         dest = target;
@@ -437,6 +438,7 @@ export function messagingNode(opts: MsgNodeOptions, hooks: MsgNodeHooks = {}): v
     const result = channel(socket);
     socket.on('data', (chunk: Uint8Array) => result.forward(chunk));
     socket.once('end', () => result.end());
+    socket.once('close', () => result.end()); // a reset connection has no 'end'
     return result;
   };
 
@@ -462,86 +464,244 @@ export function messagingNode(opts: MsgNodeOptions, hooks: MsgNodeHooks = {}): v
     b.on('error', fail);
   };
 
-  /** Opens `upstream`, sends `header` first, then joins it with `socket`. Until it is connected, `fromSocket` holds what arrives. */
-  const connectUpstream = (
+  /** Opens a connection: calls `ready` with it, or `failed`. `rest` is what it sent already. */
+  type Dial = (ready: (socket: Socket, from: Channel, rest: Uint8Array) => void, failed: (e: Error) => void) => void;
+
+  /** Dials a session's socket or the hub, and sends `header` first. */
+  const dialSocket =
+    (address: { path: string } | { host: string; port: number }, header = ''): Dial =>
+    (ready, failed) => {
+      const socket = net.connect({ ...address, allowHalfOpen: true });
+      const from = listen(socket);
+      let connected = false;
+      socket.on('error', (e) => {
+        if (!connected) failed(e);
+      });
+      socket.once('connect', () => {
+        connected = true;
+        if (header) socket.write(header);
+        ready(socket, from, Buffer.alloc(0));
+      });
+    };
+
+  const dialHub = (header: string) => dialSocket({ host: opts.hubHost, port: opts.hubPort }, header);
+
+  /** Hub only: has the spoke of `location` connect its session at `path` to us. */
+  const dialSandbox =
+    (location: string, path: string): Dial =>
+    (ready, failed) => {
+      const link = sandboxes.get(location)?.link;
+      if (link) ask(link, 'OPEN', { path }, { accept: ready, answer: (body) => failed(new Error(String(body['error']))), failed });
+      else failed(new Error(`sandbox ${location} is not connected`));
+    };
+
+  /** Joins `socket` with the connection `dial` opens. Until that is open, `fromSocket` holds what arrives. */
+  const forwardTo = (
     socket: Socket,
     fromSocket: Channel,
-    upstream: Socket,
-    header: string,
+    dial: Dial,
+    what: string,
     backRewrite: ((text: string) => string) | null,
-    onUnreachable: (e: Error) => void,
-  ) => {
-    const fromUpstream = listen(upstream);
-    fromUpstream.rewrite = backRewrite;
-    let connected = false;
-    upstream.on('error', (e) => {
-      if (connected) return;
-      onUnreachable(e);
-      socket.destroy();
-    });
-    upstream.once('connect', () => {
-      connected = true;
-      if (header) upstream.write(header);
-      join(socket, fromSocket, upstream, fromUpstream);
-    });
-  };
+  ) =>
+    dial(
+      (upstream, fromUpstream, rest) => {
+        fromUpstream.rewrite = backRewrite;
+        fromUpstream.forward(rest);
+        join(socket, fromSocket, upstream, fromUpstream);
+      },
+      (e) => {
+        log(`cannot open ${what}: ${e.message}`);
+        socket.destroy();
+      },
+    );
 
   /** A local Claude session connected to a stand-in: carry the connection to the side `target` lives on. */
   const onMirrorConnection = (local: Socket, target: MsgSession) => {
     local.on('error', () => local.destroy());
     const fromLocal = listen(local);
     fromLocal.rewrite = rewriteFor(opts.location, target.location);
-    const host = opts.role === 'hub' ? '127.0.0.1' : opts.hubHost;
-    const port = opts.role === 'hub' ? sandboxes.get(target.location)?.hostPort : opts.hubPort;
-    if (port === undefined) {
-      log(`no route to ${target.location} for ${label(target)}`);
-      local.destroy();
-      return;
-    }
-    const header = `CONNECT ${JSON.stringify(opts.role === 'hub' ? { path: target.path } : { location: target.location, path: target.path, from: opts.location })}\n`;
-    connectUpstream(
-      local,
-      fromLocal,
-      net.connect({ host, port, allowHalfOpen: true }),
-      header,
-      rewriteFor(target.location, opts.location),
-      (e) => log(`cannot reach ${host}:${port} for ${label(target)}: ${e.message}`),
-    );
+    const dial =
+      opts.role === 'hub'
+        ? dialSandbox(target.location, target.path)
+        : dialHub(`CONNECT ${JSON.stringify({ location: target.location, path: target.path, from: opts.location })}\n`);
+    forwardTo(local, fromLocal, dial, label(target), rewriteFor(target.location, opts.location));
   };
 
-  /** A remote side wants one of our sessions, or (hub only) a session in another sandbox. `from` is the side it comes from, sent by spokes. */
+  /** Hub only: the spoke of `from` wants a session of ours or of another sandbox. */
   const onConnect = (
     socket: Socket,
-    target: { location?: string; path?: string; from?: string },
+    target: { location: string; path: string; from: string },
     fromRemote: Channel,
     rest: Uint8Array,
   ) => {
-    const location = target.location ?? opts.location;
-    const path = target.path ?? '';
-    let upstream: Socket;
-    let header = '';
-    if (location === opts.location) {
-      if (!sessions.some((session) => session.path === path)) {
-        log(`refused CONNECT to ${location}:${path}: not a live session here`);
-        socket.destroy();
-        return;
-      }
-      upstream = net.connect({ path, allowHalfOpen: true });
-    } else {
-      const port = opts.role === 'hub' ? sandboxes.get(location)?.hostPort : undefined;
-      if (port === undefined) {
-        log(`refused CONNECT to ${location}:${path}: unknown sandbox`);
-        socket.destroy();
-        return;
-      }
-      upstream = net.connect({ host: '127.0.0.1', port, allowHalfOpen: true });
-      header = `CONNECT ${JSON.stringify({ path })}\n`;
+    const { location, path, from } = target;
+    if (location === opts.location && !sessions.some((session) => session.path === path)) {
+      log(`refused CONNECT to ${location}:${path}: not a live session here`);
+      socket.destroy();
+      return;
     }
-    fromRemote.rewrite = rewriteFor(target.from, location);
+    fromRemote.rewrite = rewriteFor(from, location);
     fromRemote.forward(rest);
-    connectUpstream(socket, fromRemote, upstream, header, rewriteFor(location, target.from), (e) =>
-      log(`cannot connect to ${location}:${path}: ${e.message}`),
+    const dial = location === opts.location ? dialSocket({ path }) : dialSandbox(location, path);
+    forwardTo(socket, fromRemote, dial, `CONNECT from ${from} to ${location}:${path}`, rewriteFor(location, from));
+  };
+
+  // --- the link: a spoke's connection to the hub, over which the hub sends requests ---
+
+  /** Calls `onLine` for every complete line of the chunks passed to the result. */
+  const lineReader = (onLine: (line: string) => void) => {
+    let partial: Uint8Array = Buffer.alloc(0);
+    return (chunk: Uint8Array) => {
+      partial = Buffer.concat([partial, chunk]);
+      for (let split = msgSplitLine(partial); split; split = msgSplitLine(partial)) {
+        partial = split.rest;
+        onLine(split.line);
+      }
+    };
+  };
+
+  /** `<VERB> <json>`, or just the verb. */
+  const parseCommand = (line: string): { verb: string; body: Record<string, unknown> } => {
+    const space = line.indexOf(' ');
+    if (space < 0) return { verb: line, body: {} };
+    return { verb: line.slice(0, space), body: JSON.parse(line.slice(space + 1)) as Record<string, unknown> };
+  };
+
+  /** What a request over a link waits for: a line with its id, or (OPEN) a new connection that starts with ACCEPT and its id. */
+  interface Waiting {
+    answer: (body: Record<string, unknown>) => void;
+    accept?: Parameters<Dial>[0];
+    failed: (e: Error) => void;
+  }
+  const waiting = new Map<string, Waiting & { link: Socket }>();
+  const takeWaiting = (id: unknown) => {
+    const found = waiting.get(String(id));
+    waiting.delete(String(id));
+    return found;
+  };
+
+  const ask = (link: Socket, verb: string, body: Record<string, unknown>, handlers: Waiting) => {
+    // Random, so that only the spoke that was asked can ACCEPT.
+    const id = crypto.randomUUID();
+    waiting.set(id, { ...handlers, link });
+    setTimeout(() => takeWaiting(id)?.failed(new Error('no answer within 2s')), 2000);
+    link.write(`${verb} ${JSON.stringify({ ...body, id })}\n`);
+  };
+
+  const request = (link: Socket, verb: string, body: Record<string, unknown> = {}) =>
+    new Promise<Record<string, unknown>>((resolve, reject) => ask(link, verb, body, { answer: resolve, failed: reject }));
+
+  /** Hub: a spoke connected and stays connected. Returns the reader for its answers. */
+  const onAttach = (link: Socket, spoke: Record<string, unknown>) => {
+    const { location, version, mirrorDir: spokeMirrorDir } = spoke;
+    if (typeof location !== 'string' || typeof version !== 'string' || typeof spokeMirrorDir !== 'string' || location === opts.location) {
+      throw new Error('malformed ATTACH');
+    }
+    const previous = sandboxes.get(location);
+    const sandbox: SandboxState = {
+      link,
+      sessions: previous?.sessions ?? [],
+      mirrorDir: spokeMirrorDir,
+      version,
+      error: null,
+      lastOkAt: Date.now(),
+    };
+    sandboxes.set(location, sandbox);
+    previous?.link?.destroy();
+    log(`sandbox ${location} connected`);
+    link.once('end', () => link.destroy());
+    link.once('close', () => {
+      for (const [id, pending] of waiting) if (pending.link === link) takeWaiting(id)?.failed(new Error('the spoke disconnected'));
+      if (sandboxes.get(location) !== sandbox) return;
+      sandbox.link = null;
+      sandbox.error = 'not connected';
+      log(`sandbox ${location} disconnected`);
+    });
+    return lineReader((line) => {
+      try {
+        const body = JSON.parse(line) as Record<string, unknown>;
+        takeWaiting(body['id'])?.answer(body);
+      } catch (e) {
+        log(`unreadable answer from sandbox ${location}: ${errorText(e)}`);
+        link.destroy();
+      }
+    });
+  };
+
+  /** Spoke: the hub wants our session at `path`. Connects to it and, on a new connection, back to the hub. */
+  const onOpen = (path: string, id: unknown, refuse: (error: string) => void) => {
+    if (!sessions.some((session) => session.path === path)) {
+      log(`refused OPEN of ${path}: not a live session here`);
+      refuse('not a live session there');
+      return;
+    }
+    dialSocket({ path })(
+      (session, fromSession) =>
+        dialHub(`ACCEPT ${JSON.stringify({ id })}\n`)(
+          (hub, fromHub) => join(hub, fromHub, session, fromSession),
+          (e) => {
+            log(`cannot connect ${path} to the hub: ${e.message}`);
+            session.destroy();
+          },
+        ),
+      (e) => {
+        log(`cannot connect to ${path}: ${e.message}`);
+        refuse(e.message);
+      },
     );
+  };
+
+  /** Spoke: answers one request of the hub. */
+  const onRequest = async (link: Socket, line: string) => {
+    const { verb, body } = parseCommand(line);
+    const answer = (value: object) => link.write(`${JSON.stringify({ ...value, id: body['id'] })}\n`);
+    switch (verb) {
+      case 'SYNC':
+        answer(await onSync(body as { remotes?: MsgSession[] }));
+        return;
+      case 'OPEN':
+        onOpen(String(body['path']), body['id'], (error) => answer({ error }));
+        return;
+      case 'STATUS':
+        answer(status());
+        return;
+      case 'LOG':
+        answer({ lines: recentLog });
+        return;
+    }
+    throw new Error('unknown request');
+  };
+
+  /** Spoke: keeps a link to the hub open. The hub sends a SYNC every pollMs, so a link that stays silent is dead. */
+  let linkProblem = 'not connected yet';
+  const attach = () => {
+    let problem = 'the hub closed the connection';
+    const link = net.connect({ host: opts.hubHost, port: opts.hubPort });
+    link.setTimeout(opts.staleMs, () => link.destroy(new Error(`nothing from the hub for ${Math.round(opts.staleMs / 1000)}s`)));
+    link.once('connect', () => {
+      link.write(`ATTACH ${JSON.stringify({ location: opts.location, version: opts.version, mirrorDir })}\n`);
+    });
+    link.on(
+      'data',
+      lineReader((line) => {
+        onRequest(link, line).then(
+          () => {
+            if (linkProblem) log(`connected to the hub at ${opts.hubHost}:${opts.hubPort}`);
+            linkProblem = '';
+          },
+          // The sandbox's proxy answers in the hub's place when it blocks the connection.
+          (e) => link.destroy(new Error(`unexpected '${line.slice(0, 200)}' from the hub: ${errorText(e)}`)),
+        );
+      }),
+    );
+    link.on('error', (e) => {
+      problem = e.message;
+    });
+    link.once('close', () => {
+      if (problem !== linkProblem) log(`no connection to the hub at ${opts.hubHost}:${opts.hubPort}: ${problem}`);
+      linkProblem = problem;
+      setTimeout(attach, opts.pollMs);
+    });
   };
 
   const status = () => ({
@@ -565,7 +725,14 @@ export function messagingNode(opts: MsgNodeOptions, hooks: MsgNodeHooks = {}): v
           sandboxes: Object.fromEntries(
             [...sandboxes].map(([name, sandbox]) => [
               name,
-              { ...sandbox, sessions: sandbox.sessions.map((session) => ({ name: nameOf(session), path: session.path })) },
+              {
+                connected: sandbox.link !== null,
+                version: sandbox.version,
+                mirrorDir: sandbox.mirrorDir,
+                error: sandbox.error,
+                lastOkAt: sandbox.lastOkAt,
+                sessions: sandbox.sessions.map((session) => ({ name: nameOf(session), path: session.path })),
+              },
             ]),
           ),
         }
@@ -576,139 +743,110 @@ export function messagingNode(opts: MsgNodeOptions, hooks: MsgNodeHooks = {}): v
     lastSyncAt = Date.now();
     updateSessions(await scanLocal());
     await syncMirrors(body.remotes ?? []);
-    return { service: opts.service, version: opts.version, location: opts.location, mirrorDir, sessions };
+    return { sessions };
   };
 
-  const onCommand = async (socket: Socket, line: string, fromRemote: Channel, rest: Uint8Array) => {
-    const space = line.indexOf(' ');
-    const verb = space < 0 ? line : line.slice(0, space);
-    const body: unknown = space < 0 ? {} : JSON.parse(line.slice(space + 1));
-    switch (verb) {
-      case 'CONNECT':
-        onConnect(socket, body as { location?: string; path?: string; from?: string }, fromRemote, rest);
-        return;
-      case 'SYNC':
-        if (opts.role === 'spoke') {
-          reply(socket, await onSync(body as { remotes?: MsgSession[] }));
-          return;
-        }
-        break;
-      case 'STATUS':
-        reply(socket, status());
-        return;
-      case 'LOG':
-        reply(socket, { service: opts.service, lines: recentLog });
-        return;
-      case 'SHUTDOWN':
-        log(`SHUTDOWN from ${socket.remoteAddress}:${socket.remotePort}`);
-        reply(socket, { ok: true });
-        setTimeout(shutdown, 100);
-        return;
-    }
-    log(`unknown command '${verb}' from ${socket.remoteAddress}:${socket.remotePort}`);
-    reply(socket, { error: `unknown command '${verb}'` });
+  /** Hub only: STATUS or LOG of the hub itself or, with a `location`, of that sandbox's spoke, which has to answer for it. */
+  const report = async (verb: 'STATUS' | 'LOG', location: unknown): Promise<object> => {
+    if (typeof location !== 'string') return verb === 'STATUS' ? status() : { lines: recentLog };
+    const link = sandboxes.get(location)?.link;
+    return link ? request(link, verb) : { error: `sandbox '${location}' is not connected` };
   };
 
-  /** Every connection to our port starts with one command line; whatever follows it belongs to a CONNECT. */
-  const readHeader = (socket: Socket) => {
+  // --- hub: the port ---
+
+  /** Every connection to the hub's port starts with one command line. What follows it belongs to a CONNECT, an ACCEPT or an ATTACH. */
+  const onConnection = (socket: Socket) => {
+    const peer = `${socket.remoteAddress}:${socket.remotePort}`;
     socket.on('error', () => socket.destroy());
     socket.setTimeout(10_000, () => socket.destroy());
     const fromRemote = channel(socket);
-    let received: Buffer | null = Buffer.alloc(0);
-    socket.on('data', (chunk: Buffer) => {
-      if (!received) {
-        fromRemote.forward(chunk);
-        return;
-      }
+    let received: Uint8Array = Buffer.alloc(0);
+    let read = (chunk: Uint8Array) => {
       received = Buffer.concat([received, chunk]);
-      const header = msgSplitHeader(received);
-      if (!header) {
+      const first = msgSplitLine(received);
+      if (!first) {
         if (received.length > 1 << 20) socket.destroy();
         return;
       }
-      received = null;
       socket.setTimeout(0);
-      onCommand(socket, header.line, fromRemote, header.rest).catch((e) => reply(socket, { error: errorText(e) }));
-    });
+      read = fromRemote.forward;
+      onCommand(first.line, first.rest).catch((e) => reply(socket, { service: opts.service, error: errorText(e) }));
+    };
+    socket.on('data', (chunk: Uint8Array) => read(chunk));
     socket.once('end', () => fromRemote.end());
+    socket.once('close', () => fromRemote.end());
+
+    const onCommand = async (line: string, rest: Uint8Array) => {
+      const { verb, body } = parseCommand(line);
+      switch (verb) {
+        case 'ATTACH':
+          read = onAttach(socket, body);
+          read(rest);
+          return;
+        case 'CONNECT':
+          onConnect(socket, body as { location: string; path: string; from: string }, fromRemote, rest);
+          return;
+        case 'ACCEPT': {
+          const accept = takeWaiting(body['id'])?.accept;
+          if (accept) accept(socket, fromRemote, rest);
+          else socket.destroy();
+          return;
+        }
+        case 'STATUS':
+        case 'LOG':
+          reply(socket, { ...(await report(verb, body['location'])), service: opts.service });
+          return;
+        case 'SHUTDOWN':
+          log(`SHUTDOWN from ${peer}`);
+          reply(socket, { ok: true });
+          setTimeout(shutdown, 100);
+          return;
+      }
+      log(`unknown command '${verb}' from ${peer}`);
+      reply(socket, { error: `unknown command '${verb}'` });
+    };
   };
 
   // --- hub: poll the spokes ---
 
-  const readRegistry = () => {
-    const ports = new Map<string, number>();
-    let files: string[] = [];
-    try {
-      files = fs.readdirSync(opts.registryDir).filter((file) => file.endsWith('.json'));
-    } catch {
-      return ports;
-    }
-    for (const file of files) {
-      try {
-        const entry: unknown = JSON.parse(fs.readFileSync(`${opts.registryDir}/${file}`, 'utf8'));
-        const hostPort = (entry as { hostPort?: unknown }).hostPort;
-        if (typeof hostPort === 'number') ports.set(file.slice(0, -'.json'.length), hostPort);
-      } catch {
-        logOnce(`ignoring unreadable registry entry ${opts.registryDir}/${file}`);
-      }
-    }
-    return ports;
-  };
-
-  const request = (port: number, line: string) =>
-    new Promise<string>((resolve, reject) => {
-      const socket = net.connect({ host: '127.0.0.1', port });
-      let data = '';
-      socket.setEncoding('utf8');
-      socket.setTimeout(2000, () => {
-        socket.destroy();
-        reject(new Error('no answer within 2s'));
-      });
-      socket.on('data', (chunk: string) => {
-        data += chunk;
-      });
-      socket.once('end', () => (data ? resolve(data) : reject(new Error('connection closed without an answer (spoke not running?)'))));
-      socket.once('error', reject);
-      socket.once('connect', () => socket.write(`${line}\n`));
-    });
-
   const everySession = (): MsgSession[] => [...sessions, ...[...sandboxes.values()].flatMap((sandbox) => sandbox.sessions)];
 
-  let reachableAt = Date.now();
-  const poll = async () => {
-    const registry = readRegistry();
-    for (const name of [...sandboxes.keys()]) if (!registry.has(name)) sandboxes.delete(name);
-    updateSessions(await scanLocal());
-    for (const [name, hostPort] of [...registry].sort(([a], [b]) => a.localeCompare(b))) {
-      const sandbox = sandboxes.get(name) ?? { hostPort, sessions: [], mirrorDir: null, error: null, lastOkAt: 0 };
-      sandbox.hostPort = hostPort;
-      sandboxes.set(name, sandbox);
-      const before = describe(sandbox.sessions);
-      try {
-        const remotes = everySession().filter((session) => session.location !== name);
-        const answer = JSON.parse(await request(hostPort, `SYNC ${JSON.stringify({ remotes })}`)) as Record<string, unknown>;
-        if (typeof answer['error'] === 'string') throw new Error(answer['error']);
-        sandbox.sessions = (Array.isArray(answer['sessions']) ? (answer['sessions'] as MsgSession[]) : []).map((session) => ({
-          ...session,
-          location: name,
-        }));
-        sandbox.mirrorDir = typeof answer['mirrorDir'] === 'string' ? answer['mirrorDir'] : null;
-        if (typeof answer['version'] === 'string') sandbox.version = answer['version'];
-        if (sandbox.error) log(`sandbox ${name} answers again`);
-        sandbox.error = null;
-        sandbox.lastOkAt = Date.now();
-      } catch (e) {
-        const message = errorText(e);
-        if (sandbox.error !== message) log(`sandbox ${name} (127.0.0.1:${hostPort}): ${message}`);
-        sandbox.error = message;
-        if (Date.now() - sandbox.lastOkAt > opts.staleMs) sandbox.sessions = [];
+  /** Tells a sandbox everyone else's sessions and takes over its own. A sandbox that doesn't answer keeps its sessions for staleMs. */
+  const syncSandbox = async (name: string, sandbox: SandboxState) => {
+    const before = describe(sandbox.sessions);
+    const { link } = sandbox;
+    try {
+      if (!link) throw new Error('not connected');
+      const remotes = everySession().filter((session) => session.location !== name);
+      const answer = await request(link, 'SYNC', { remotes });
+      sandbox.sessions = (Array.isArray(answer['sessions']) ? (answer['sessions'] as MsgSession[]) : []).map((session) => ({
+        ...session,
+        location: name,
+      }));
+      if (sandbox.error) log(`sandbox ${name} answers again`);
+      sandbox.error = null;
+      sandbox.lastOkAt = Date.now();
+    } catch (e) {
+      const message = errorText(e);
+      if (sandbox.link && sandbox.error !== message) log(`sandbox ${name}: ${message}`);
+      sandbox.error = message;
+      if (Date.now() - sandbox.lastOkAt > opts.staleMs) {
+        sandbox.sessions = [];
+        link?.destroy();
       }
-      if (describe(sandbox.sessions) !== before) log(`sandbox ${name} sessions: ${describe(sandbox.sessions)}`);
     }
+    if (describe(sandbox.sessions) !== before) log(`sandbox ${name} sessions: ${describe(sandbox.sessions)}`);
+  };
+
+  let connectedAt = Date.now();
+  const poll = async () => {
+    updateSessions(await scanLocal());
+    await Promise.all([...sandboxes].map(([name, sandbox]) => syncSandbox(name, sandbox)));
     await syncMirrors(everySession().filter((session) => session.location !== opts.location));
-    if ([...sandboxes.values()].some((sandbox) => sandbox.error === null)) reachableAt = Date.now();
-    else if (Date.now() - reachableAt > opts.idleExitMs) {
-      log(`no sandbox reachable for ${Math.round(opts.idleExitMs / 60_000)} min`);
+    if ([...sandboxes.values()].some((sandbox) => sandbox.link)) connectedAt = Date.now();
+    else if (Date.now() - connectedAt > opts.idleExitMs) {
+      log(`no sandbox connected for ${Math.round(opts.idleExitMs / 60_000)} min`);
       shutdown();
     }
   };
@@ -732,13 +870,11 @@ export function messagingNode(opts: MsgNodeOptions, hooks: MsgNodeHooks = {}): v
 
   // --- lifecycle ---
 
-  const server = net.createServer({ allowHalfOpen: true }, readHeader);
   let stopping = false;
   const shutdown = () => {
     if (stopping) return;
     stopping = true;
     closeAllMirrors();
-    server.close();
     const onExit = hooks.onExit ?? (() => Promise.resolve());
     onExit()
       .catch((e: unknown) => log(`exit cleanup failed: ${errorText(e)}`))
@@ -750,25 +886,31 @@ export function messagingNode(opts: MsgNodeOptions, hooks: MsgNodeHooks = {}): v
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
   process.on('uncaughtException', (e) => log(`unexpected error: ${e.stack ?? e.message}`));
-  server.on('error', (e) => {
-    log(`cannot listen on ${opts.listenHost}:${opts.listenPort}: ${e.message}`);
-    process.exit(1);
-  });
 
-  void removeLeftovers().then(() =>
-    server.listen(opts.listenPort, opts.listenHost, () => {
-      log(
-        `${opts.role} ${process.pid} for ${opts.location} (version ${opts.version}) on ${opts.listenHost}:${opts.listenPort}; sessions from ${sessionsDir}, stand-ins in ${mirrorDir}`,
-      );
-      if (opts.role === 'hub') void pollForever();
-      else setInterval(watchHub, opts.pollMs);
-    }),
-  );
+  const about = `${opts.role} ${process.pid} for ${opts.location} (version ${opts.version})`;
+  const places = `sessions from ${sessionsDir}, stand-ins in ${mirrorDir}`;
+  void removeLeftovers().then(() => {
+    if (opts.role === 'spoke') {
+      log(`${about}; ${places}`);
+      attach();
+      setInterval(watchHub, opts.pollMs);
+      return;
+    }
+    const server = net.createServer({ allowHalfOpen: true }, onConnection);
+    server.on('error', (e) => {
+      log(`cannot listen on ${opts.hubHost}:${opts.hubPort}: ${e.message}`);
+      process.exit(1);
+    });
+    server.listen(opts.hubPort, opts.hubHost, () => {
+      log(`${about} on ${opts.hubHost}:${opts.hubPort}; ${places}`);
+      void pollForever();
+    });
+  });
 }
 
 /** messagingNode with everything it calls, as plain JS: what a spoke runs, and what its version is derived from. */
 export function msgNodeSource(): string {
-  return [msgMirrorDir, msgSplitHeader, msgSessionInfo, msgMirrorPath, msgRewriteAddresses, messagingNode]
+  return [msgMirrorDir, msgSplitLine, msgSessionInfo, msgMirrorPath, msgRewriteAddresses, messagingNode]
     .map((part) => part.toString())
     .join('\n\n');
 }

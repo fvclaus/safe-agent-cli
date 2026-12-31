@@ -1,12 +1,12 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync, writeFileSync } from 'node:fs';
-import { connect as netConnect, createServer as netCreateServer } from 'node:net';
+import { connect as netConnect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hostPorts } from '../../host-ports.js';
-import { readJsonFile, sbxStateDir, writeJsonFile } from '../lifecycle/records.js';
+import { sbxStateDir } from '../lifecycle/records.js';
 import { requireOk, runCommand } from '../lifecycle/sbx-cli.js';
 import { info, ok } from '../lifecycle/stage-log.js';
 import { loadVoiceModule, unloadVoiceModule } from '../voice.js';
@@ -30,23 +30,31 @@ import { messagingNode, type MsgNodeOptions, msgNodeSource } from './node.js';
 //            127.0.0.1:<hub port> (host-ports.ts), which sandboxes reach as
 //            host.docker.internal (the network policy allows localhost).
 //   sandbox  a spoke (the same code, run by the sandbox's Node) owns the
-//            sandbox's stand-ins and listens on MSG_SPOKE_PORT, published to a
-//            127.0.0.1 port on the host with `sbx port publish`.
+//            sandbox's stand-ins and connects to the hub. It listens on no
+//            port, and nothing is published on the host.
 //
 // All traffic between two sides passes the hub, which rewrites reply addresses
 // on the way: `uds:<a session's real path>` becomes the path of that session's
 // stand-in on the receiving side, so an answer reaches the stand-in.
 //
-// Every TCP connection starts with one line: `CONNECT <json target>`, then the
-// session's bytes both ways; `SYNC <json>`, sent by the hub to each spoke every
-// MSG_POLL_MS ("these are everyone else's sessions, tell me yours"), so
-// discovery only needs the host-to-sandbox direction; `STATUS`; `LOG`;
-// `SHUTDOWN`. There is no authentication: anything local can reach these ports.
+// Every connection to the hub starts with one line. `ATTACH <json>` is a
+// spoke's link: it stays open (the spoke reconnects when it ends) and carries
+// the hub's requests, one line each, answered by a line with the same id:
+// `SYNC` every MSG_POLL_MS ("these are everyone else's sessions, tell me
+// yours"), `OPEN` ("connect me to your session at this path"), `STATUS`, `LOG`.
+// The spoke answers an OPEN with a second connection, `ACCEPT <json>`, followed
+// by the session's bytes both ways. `CONNECT <json>` is a sandbox session's
+// message to another side, followed by its bytes. `STATUS`, `LOG` (both for a
+// sandbox's spoke with `{"location": <name>}`) and `SHUTDOWN` serve the launcher.
+//
+// There is no authentication: anything local and every sandbox can reach the
+// hub, send to any session, attach under another sandbox's name (and so receive
+// its messages) and shut the hub down.
 //
 // The registry format and the reply addresses are undocumented Claude Code
 // internals.
 
-const MSG_SPOKE_PORT = 8767;
+const MSG_HUB_HOST_IN_SANDBOX = 'host.docker.internal';
 const MSG_SERVICE = 'safe-agent-cli-messaging';
 const MSG_POLL_MS = 3000;
 /** How long a side keeps stand-ins it can no longer vouch for: a spoke without a SYNC from the hub, the hub for a sandbox that stopped answering. */
@@ -71,10 +79,6 @@ function messagingDir(): string {
   return join(sbxStateDir(), 'messaging');
 }
 
-function registryDir(): string {
-  return join(messagingDir(), 'sandboxes');
-}
-
 function hubLogPath(): string {
   return join(sbxStateDir(), 'messaging-hub.log');
 }
@@ -90,11 +94,9 @@ function spokeScript(sandboxName: string): string {
     service: MSG_SERVICE,
     version: msgVersion(),
     location: sandboxName,
-    listenHost: '0.0.0.0',
-    listenPort: MSG_SPOKE_PORT,
-    hubHost: 'host.docker.internal',
+    hubHost: MSG_HUB_HOST_IN_SANDBOX,
     hubPort: hostPorts().hub,
-    registryDir: '',
+    mirrorDir: '',
     mirrorsFile: MSG_SPOKE_MIRRORS_FILE,
     pollMs: MSG_POLL_MS,
     staleMs: MSG_STALE_MS,
@@ -109,7 +111,7 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-/** Sends `command` to whatever listens on 127.0.0.1:`port`. A refused or silently closed connection means nothing of `service` is there (a published port with no spoke behind it accepts and closes). */
+/** Sends `command` to whatever listens on 127.0.0.1:`port`. A refused or silently closed connection means nothing of `service` is there. */
 function probe(port: number, command = 'STATUS', service = MSG_SERVICE): Promise<Probe> {
   return new Promise((resolve) => {
     const socket = netConnect({ host: '127.0.0.1', port });
@@ -146,18 +148,6 @@ async function waitFor(condition: () => Promise<boolean>, timeoutMs: number): Pr
   }
 }
 
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = netCreateServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      const port = typeof address === 'object' && address ? address.port : 0;
-      server.close(() => resolve(port));
-    });
-  });
-}
-
 /** Whether claude-generic's messaging hub answers on its port. */
 export async function detectClaudeGenericHub(): Promise<boolean> {
   return (await probe(CLAUDE_GENERIC_HUB_PORT, 'STATUS', CLAUDE_GENERIC_SERVICE)).kind === 'ours';
@@ -181,7 +171,7 @@ async function ensureHub(): Promise<void> {
     );
   }
 
-  mkdirSync(registryDir(), { recursive: true });
+  mkdirSync(messagingDir(), { recursive: true });
   const logPath = hubLogPath();
   const logFd = openSync(logPath, 'a');
   try {
@@ -199,48 +189,17 @@ async function ensureHub(): Promise<void> {
   ok(`messaging hub started on 127.0.0.1:${port} (log: ${logPath})`);
 }
 
-/** The host port sbx publishes the sandbox's MSG_SPOKE_PORT on, read from `sbx port ls --json`; undefined when there is none or the listing can't be read. */
-async function publishedSpokePort(sandboxName: string): Promise<number | undefined> {
-  const result = await runCommand(['sbx', 'port', 'ls', sandboxName, '--json']);
-  if (result.exitCode !== 0) return undefined;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(result.stdout);
-  } catch {
-    return undefined;
-  }
-  // The listing's field names are not documented; take any entry naming the
-  // spoke port as its sandbox port together with a numeric host port.
-  const entries: unknown[] = Array.isArray(parsed)
-    ? parsed
-    : isPlainObject(parsed)
-      ? Object.values(parsed).flatMap((v) => (Array.isArray(v) ? v : []))
-      : [];
-  for (const entry of entries) {
-    if (!isPlainObject(entry)) continue;
-    const pairs = Object.entries(entry);
-    const sandboxPort = pairs.find(([key]) => /sandbox|container|target|private/i.test(key) && /port/i.test(key))?.[1];
-    const hostPort = pairs.find(([key]) => /host|published|public/i.test(key) && /port/i.test(key))?.[1];
-    if (Number(sandboxPort) === MSG_SPOKE_PORT && Number.isInteger(Number(hostPort)) && Number(hostPort) > 0) {
-      return Number(hostPort);
-    }
-  }
-  return undefined;
+/** Whether the sandbox's spoke is connected to the hub and runs this version. The spoke itself answers, so a dead connection doesn't count. */
+async function spokeIsCurrent(sandboxName: string): Promise<boolean> {
+  const found = await probe(hostPorts().hub, `STATUS ${JSON.stringify({ location: sandboxName })}`);
+  return found.kind === 'ours' && found.status['location'] === sandboxName && found.status['version'] === msgVersion();
 }
 
-/** Starts the sandbox's spoke unless one of this version already answers, publishes its port, and registers the sandbox with the hub. */
+/** Starts the sandbox's spoke unless one of this version is already connected to the hub. */
 async function ensureSpoke(sandboxName: string): Promise<void> {
-  const registryFile = join(registryDir(), `${sandboxName}.json`);
-  const recorded = readJsonFile<{ hostPort?: unknown }>(registryFile)?.hostPort;
-  let hostPort = typeof recorded === 'number' ? recorded : undefined;
-
-  if (hostPort !== undefined) {
-    const found = await probe(hostPort);
-    if (found.kind === 'ours' && found.status['version'] === msgVersion() && found.status['location'] === sandboxName) {
-      info(`messaging spoke already runs in the sandbox (127.0.0.1:${hostPort})`);
-      return;
-    }
-    if (found.kind === 'foreign') hostPort = undefined;
+  if (await spokeIsCurrent(sandboxName)) {
+    info('messaging spoke already runs in the sandbox');
+    return;
   }
 
   const node = await runCommand(['sbx', 'exec', sandboxName, 'bash', '-c', 'command -v node']);
@@ -274,36 +233,13 @@ async function ensureSpoke(sandboxName: string): Promise<void> {
     'starting the messaging spoke',
   );
 
-  const spokeAnswers = (port: number) =>
-    waitFor(async () => {
-      const found = await probe(port);
-      return found.kind === 'ours' && found.status['version'] === msgVersion();
-    }, 5000);
-  let reachable = hostPort !== undefined && (await spokeAnswers(hostPort));
-  if (!reachable) {
-    const published = await publishedSpokePort(sandboxName);
-    if (published !== undefined && published !== hostPort && (await spokeAnswers(published))) {
-      hostPort = published;
-      reachable = true;
-    }
-  }
-  if (!reachable) {
-    // A new sandbox, or one recreated since: its spoke port isn't published (anymore).
-    hostPort ??= await freePort();
-    requireOk(
-      await runCommand(['sbx', 'port', 'publish', sandboxName, `127.0.0.1:${hostPort}:${MSG_SPOKE_PORT}`]),
-      `publishing the messaging spoke's port ${MSG_SPOKE_PORT} on 127.0.0.1:${hostPort}`,
-    );
-    reachable = await spokeAnswers(hostPort);
-  }
-  if (!reachable) {
+  if (!(await waitFor(() => spokeIsCurrent(sandboxName), 10_000))) {
     throw new Error(
-      `the messaging spoke does not answer on 127.0.0.1:${hostPort}. ` +
-        `Check 'sbx port ls ${sandboxName}' and the spoke log: sbx exec ${sandboxName} cat ${MSG_SPOKE_LOG}`,
+      `the messaging spoke does not reach the hub at ${MSG_HUB_HOST_IN_SANDBOX}:${hostPorts().hub}. ` +
+        `See the spoke log: sbx exec ${sandboxName} cat ${MSG_SPOKE_LOG}`,
     );
   }
-  writeJsonFile(registryFile, { hostPort });
-  ok(`messaging spoke answers on 127.0.0.1:${hostPort}`);
+  ok('messaging spoke connected to the hub');
 }
 
 /** Connects the sandbox's Claude sessions with the host's and every other sandbox's. Throws when that is impossible: messaging has no off switch. */
@@ -317,18 +253,16 @@ export async function ensureMessaging(sandboxName: string): Promise<void> {
 export async function runHub(): Promise<void> {
   const ports = hostPorts();
   const log = (message: string) => console.log(`${new Date().toISOString()} ${message}`);
-  mkdirSync(registryDir(), { recursive: true });
+  mkdirSync(messagingDir(), { recursive: true });
   const voiceModule = await loadVoiceModule(ports.voice, log);
   const options: MsgNodeOptions = {
     role: 'hub',
     service: MSG_SERVICE,
     version: msgVersion(),
     location: 'host',
-    listenHost: '127.0.0.1',
-    listenPort: ports.hub,
     hubHost: '127.0.0.1',
     hubPort: ports.hub,
-    registryDir: registryDir(),
+    mirrorDir: '',
     mirrorsFile: join(messagingDir(), 'mirrors.json'),
     pollMs: MSG_POLL_MS,
     staleMs: MSG_STALE_MS,

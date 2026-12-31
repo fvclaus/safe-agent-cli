@@ -193,9 +193,11 @@ folder>`), exit (once Claude has exited, adds the sandbox's rtk statistics to th
   with `sudo chown` unless it is already theirs.
 - Host listeners bind 127.0.0.1 on a block of three ports derived from the uid (`src/host-ports.ts`), so
   two accounts never collide: the cross-session messaging hub (`src/sbx/messaging/`, run by Bun as the hidden
-  `__hub` subcommand, one per account, spokes run by the sandbox's `node`), PipeWire's PulseAudio TCP module
+  `__hub` subcommand, one per account; each sandbox's spoke, run by its `node`, connects to it and keeps the
+  connection open, so no port is published per sandbox), PipeWire's PulseAudio TCP module
   for voice (loaded by the hub while it runs, no authentication; `src/sbx/voice.ts`), and the notification
-  relay (see `.claude/rules/notifications.md`). Messaging has no off switch. claude-generic may run beside it on the
+  relay (see `.claude/rules/notifications.md`). Messaging has no off switch and no
+  authentication: a sandbox could attach under another's name and receive its messages. claude-generic may run beside it on the
   same account (its ports, socket folders and state differ): each hub skips only its own stand-ins in Claude's
   session registry, so it mirrors the other's into its sandboxes like host sessions, and a launch that finds
   claude-generic's hub (127.0.0.1:8766) only says so in an `INFO:` line.
