@@ -21,7 +21,7 @@ describe('userSettingsPath', () => {
 describe('parseUserSettings', () => {
   test('empty object yields defaults with no issues', () => {
     const r = parseUserSettings('{}');
-    expect(r.settings).toEqual({ checkRtk: false, notifications: true, notifyTimeoutSeconds: 30, notifyImmediate: [], notifyDebug: false });
+    expect(r.settings).toEqual({ checkRtk: false, sbxClipboard: true, notifications: true, notifyTimeoutSeconds: 30, notifyImmediate: [], notifyDebug: false });
     expect(r.settings.claudeFragmentsDir).toBeUndefined();
     expect(r.errors).toEqual([]);
   });
@@ -123,6 +123,11 @@ describe('parseUserSettings', () => {
       sbxNetworkAllow: ['*.npmjs.org', 'github.com'],
       sbxCopyFiles: ['~/shared-work/claude/statusline.ts'],
     });
+  });
+
+  test('sbxClipboard can be turned off', () => {
+    expect(parseUserSettings('{"sbxClipboard": false}').settings.sbxClipboard).toBe(false);
+    expect(parseUserSettings('{"sbxClipboard": "no"}').errors).toHaveLength(1);
   });
 
   test('sbxMemory and sbxCpus accept what sbx create does', () => {

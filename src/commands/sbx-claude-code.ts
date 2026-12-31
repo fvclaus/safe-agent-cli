@@ -85,6 +85,9 @@ Every launch also:
   - publishes one port of the sandbox on 127.0.0.1 (random, 61000-61999, kept
     for that sandbox) and points Lavish (lavish-axi) at it, so its links open
     in the host's browser;
+  - lets every sandbox paste images from and copy text to your clipboard
+    (sbx's machine-wide clipboard settings; "sbxClipboard": false leaves them
+    as they are);
   - connects the sandbox to the cross-session messaging hub (127.0.0.1:${ports.hub});
   - makes your microphone reachable for voice dictation (PipeWire TCP on
     127.0.0.1:${ports.voice}, no authentication, while the hub runs);

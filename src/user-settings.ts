@@ -56,6 +56,8 @@ export interface UserSettings {
   sbxMemory?: string;
   /** CPU limit of the sandboxes sbx-claude-code creates. Unset means sbx's default. */
   sbxCpus?: number;
+  /** Every sbx-claude-code launch lets sandboxes paste images from and copy text to the host's clipboard. False leaves sbx's own settings alone. */
+  sbxClipboard: boolean;
   /** Desktop notifications when a Claude session needs attention (safe-claude-code and sbx-claude-code). */
   notifications: boolean;
   /** Seconds a notification stays on screen; 0 keeps it until the session moves on. */
@@ -68,6 +70,7 @@ export interface UserSettings {
 
 const DEFAULTS: UserSettings = {
   checkRtk: false,
+  sbxClipboard: true,
   notifications: true,
   notifyTimeoutSeconds: DEFAULT_NOTIFY_TIMEOUT_SECONDS,
   notifyImmediate: [],
@@ -87,6 +90,7 @@ const KNOWN_KEYS = [
   'notifyDebug',
   'notifyImmediate',
   'notifyTimeoutSeconds',
+  'sbxClipboard',
   'sbxCopyFiles',
   'sbxCpus',
   'sbxDockerfile',
@@ -133,7 +137,7 @@ export function parseUserSettings(content: string): ParsedUserSettings {
   const settings: UserSettings = { ...DEFAULTS };
 
   for (const [key, value] of Object.entries(obj)) {
-    if (key === 'checkRtk' || key === 'notifications' || key === 'notifyDebug') {
+    if (key === 'checkRtk' || key === 'sbxClipboard' || key === 'notifications' || key === 'notifyDebug') {
       if (typeof value !== 'boolean') {
         errors.push(`"${key}" must be a boolean, got ${JSON.stringify(value)}`);
         continue;

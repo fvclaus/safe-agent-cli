@@ -5,6 +5,7 @@ import { detectClaudeGenericHub, ensureMessaging } from '../messaging/bridge.js'
 import { notifyHookRegistrations, sandboxHookUrl } from '../../notify/hooks.js';
 import { ensureNotifyRelay, relayOptionsFrom } from '../../notify/relay.js';
 import { pulseServer, voiceReadyInSandbox } from '../voice.js';
+import { shareClipboard } from './clipboard.js';
 import { copyHomeFiles, copySymlinkTargets, resolveHomeCopies } from './copy.js';
 import { applyKeybindings, linkGlobalConfig, updateClaudeInSandbox } from './host-sync.js';
 import { installLaunchLogPlugin, launchLogEnvArgs, pushLaunchLog, sandboxLaunchLogPaths } from './launch-log-sbx.js';
@@ -191,6 +192,7 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
         voice = await voiceReadyInSandbox(name);
         if (voice) ok(`voice: PULSE_SERVER=${pulseServer(ports.voice)}`);
       }],
+      ['clipboard', () => shareClipboard(userSettings.sbxClipboard)],
       ['claude update', async () => {
         if (options.skipUpdate) skip('claude update (--skip-update)');
         else await updateClaudeInSandbox(stateDir, name);

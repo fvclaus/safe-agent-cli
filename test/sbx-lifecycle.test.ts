@@ -7,6 +7,7 @@ import { launchLogEntries, resetLaunchLog } from '../src/launch-log.js';
 import { hostPorts } from '../src/host-ports.js';
 import { resolveHomeCopies } from '../src/sbx/lifecycle/copy.js';
 import { staleReasons } from '../src/sbx/lifecycle/lifecycle.js';
+import { shareClipboard } from '../src/sbx/lifecycle/clipboard.js';
 import { parseKits } from '../src/sbx/lifecycle/kits.js';
 import { assertLimitsFitHost } from '../src/sbx/lifecycle/limits.js';
 import { baseImages } from '../src/sbx/lifecycle/template.js';
@@ -104,6 +105,24 @@ describe('staleReasons', () => {
     const lacking = ['docker.io/sbx/claude:1'];
     expect(staleReasons({ dockerfileHash: 'a', mounts }, { dockerfileHash: 'a', mounts }, lacking)[0]).toContain('sbx/git-identity');
     expect(staleReasons(undefined, { dockerfileHash: 'a', mounts }, lacking)).toHaveLength(2);
+  });
+});
+
+describe('shareClipboard', () => {
+  test('turns both settings on, and touches nothing when disabled', async () => {
+    const calls: string[] = [];
+    const run = async (cmd: readonly string[]) => {
+      calls.push(cmd.join(' '));
+      return { exitCode: 0, stdout: '', stderr: '' };
+    };
+    await shareClipboard(false, run);
+    expect(calls).toEqual([]);
+    await shareClipboard(true, run);
+    expect(calls).toEqual(['sbx settings set clipboard.imagePaste true', 'sbx settings set clipboard.textCopy true']);
+  });
+
+  test('a refused setting does not stop the launch', async () => {
+    await shareClipboard(true, async () => ({ exitCode: 1, stdout: '', stderr: 'denied by administrator' }));
   });
 });
 
