@@ -40,8 +40,13 @@ Use **bun** for all package management and script execution, not npm, pnpm, npx,
 - [src/default-model.ts](src/default-model.ts), [src/default-effort-level.ts](src/default-effort-level.ts)
   Seed a default `model` and `effortLevel` into the project's `.claude/settings.local.json` — see
   "Project defaults" below.
+- [src/reporting/](src/reporting/)
+  What a launch does, as events, and the sinks that show them — see "Reporting" below.
+- [src/run-command.ts](src/run-command.ts)
+  Runs external commands from an argv array without blocking. Code that runs under live progress uses it rather than
+  `spawnSync`, which freezes the display, except for local queries of a few milliseconds.
 - [src/launch-log.ts](src/launch-log.ts), [src/launch-log-plugin/](src/launch-log-plugin/)
-  Every pre-launch status line goes through the shared `log`, which prints to stderr and keeps a copy.
+  Every pre-launch status line goes through the shared `log`, which reports it as an event and keeps a copy.
   The copy is written to a launch-log file that a Claude Code mod shows inside the session — see "Launch log"
   below.
 - [src/worktrees/](src/worktrees/)
@@ -114,6 +119,25 @@ under `modelSettings.<model>.effortLevel`), where they leak into every other pro
 Every write to that file goes through `updateClaudeLocalSettings`
 ([src/claude-local-settings.ts](src/claude-local-settings.ts)), which keeps all other keys and leaves the file
 untouched when nothing changes.
+
+## Reporting
+
+Code reports what happens through [src/reporting/events.ts](src/reporting/events.ts) and never prints: `log` lines,
+`stage`/`step` (start, end, duration), a subprocess's output (`runReported`), a prompt or another program taking the
+terminal (`withTerminal`, `handOver`). One display shows the events and other sinks receive them too (the copy for the
+launch-log mod, a log file):
+
+- `plainSink` ([src/reporting/plain.ts](src/reporting/plain.ts)): labeled lines on stderr. The only display of
+  `safe-claude-code` and `safe-codex`, which have no stages.
+- `liveProgressSink` ([src/reporting/live-progress.ts](src/reporting/live-progress.ts)): one row per stage, the running
+  one opened into its steps, redrawn in place, with the warnings below. `sbx-claude-code` uses it on a terminal, unless
+  `NO_COLOR`, `TERM=dumb` or `SAFE_AGENT_CLI_PLAIN_LOG=1` is set. It knows no stage by name. `INFO:`, `OK:` and `SKIP:`
+  lines don't appear in it, so whatever the user must see is a `WARNING:` or an error.
+- `fileSink`: `sbx-claude-code` writes every line, subprocess output included, to
+  `$XDG_STATE_HOME/safe-agent-cli/sbx/launches/<sandbox>.log`, afresh on each launch.
+
+Under live progress a stray `console.log` breaks the drawing, and every prompt must run inside `withTerminal`, which
+stops the drawing and holds back what other steps report until the prompt is gone.
 
 ## Launch log
 

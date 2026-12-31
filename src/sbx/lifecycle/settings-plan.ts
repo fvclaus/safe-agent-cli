@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { type HookRegistration, withNotifyHooks } from '../../notify/hooks.js';
 import { withRtkHook } from '../rtk-sbx.js';
 import { sandboxHome } from './sandbox-home.js';
-import { copyIntoSandbox, runCommand } from './sbx-cli.js';
+import { runCommand } from '../../run-command.js';
+import { copyIntoSandbox } from './sbx-cli.js';
 import { info, ok, warn } from './stage-log.js';
 
 // The settings.json keys that mean the same in a container. Permission rules

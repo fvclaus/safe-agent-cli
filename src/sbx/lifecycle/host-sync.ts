@@ -4,7 +4,8 @@ import { localIsoTimestamp, updatedToday } from '../../claude-update.js';
 import { CLAUDE_SHARED_DIRS } from './mounts.js';
 import { readSandboxRecord, updateSandboxRecord } from './records.js';
 import { sandboxHome } from './sandbox-home.js';
-import { copyIntoSandbox, runCommand } from './sbx-cli.js';
+import { runCommand } from '../../run-command.js';
+import { copyIntoSandbox } from './sbx-cli.js';
 import { info, ok, skip, warn } from './stage-log.js';
 
 const LINK_SCRIPT = `

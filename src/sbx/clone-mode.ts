@@ -1,6 +1,6 @@
-import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import { type CommandResult, runCommand } from '../run-command.js';
 import type { SymlinkCandidate } from './symlink-scan.js';
 
 // Clone mode (`sbx-claude-code --clone --name X`, and claude-sbx's `clone` command, see
@@ -27,16 +27,14 @@ export function cloneLocalFiles(launchDir: string): string[] {
   );
 }
 
-function git(root: string, args: string[], input?: string): { status: number | null; stdout: string } {
-  const result = spawnSync('git', args, { cwd: root, encoding: 'utf8', ...(input !== undefined && { input }) });
-  if (result.error) throw result.error;
-  return { status: result.status, stdout: result.stdout };
+function git(root: string, args: string[], input?: string): Promise<CommandResult> {
+  return runCommand(['git', ...args], { cwd: root, ...(input !== undefined && { input }) });
 }
 
 /** Absolute paths of every file git tracks in the repository rooted at `root`. */
-export function gitTrackedPaths(root: string): Set<string> {
-  const { status, stdout } = git(root, ['ls-files', '-z', '--full-name']);
-  if (status !== 0) throw new Error(`git ls-files failed in ${root}`);
+export async function gitTrackedPaths(root: string): Promise<Set<string>> {
+  const { exitCode, stdout } = await git(root, ['ls-files', '-z', '--full-name']);
+  if (exitCode !== 0) throw new Error(`git ls-files failed in ${root}`);
   return new Set(
     stdout
       .split('\0')
@@ -54,9 +52,9 @@ export function symlinkCopyPath(candidate: SymlinkCandidate, tracked: Set<string
  * Paths (relative to `root`) with uncommitted changes: staged, modified,
  * deleted or untracked, ignored files left out.
  */
-export function uncommittedPaths(root: string): string[] {
-  const { status, stdout } = git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
-  if (status !== 0) throw new Error(`git status failed in ${root}`);
+export async function uncommittedPaths(root: string): Promise<string[]> {
+  const { exitCode, stdout } = await git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all']);
+  if (exitCode !== 0) throw new Error(`git status failed in ${root}`);
   const entries = stdout.split('\0');
   const paths: string[] = [];
   for (let i = 0; i < entries.length; i++) {
@@ -70,11 +68,11 @@ export function uncommittedPaths(root: string): string[] {
 }
 
 /** The given absolute paths that git does not ignore in the repository rooted at `root`. */
-export function notIgnoredPaths(root: string, paths: string[]): string[] {
+export async function notIgnoredPaths(root: string, paths: string[]): Promise<string[]> {
   if (paths.length === 0) return [];
-  const { status, stdout } = git(root, ['check-ignore', '-z', '--stdin'], paths.map((p) => relative(root, p)).join('\0'));
+  const { exitCode, stdout } = await git(root, ['check-ignore', '-z', '--stdin'], paths.map((p) => relative(root, p)).join('\0'));
   // check-ignore exits 1 when none of the paths is ignored.
-  if (status !== 0 && status !== 1) throw new Error(`git check-ignore failed in ${root}`);
+  if (exitCode !== 0 && exitCode !== 1) throw new Error(`git check-ignore failed in ${root}`);
   const ignored = new Set(
     stdout
       .split('\0')

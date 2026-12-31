@@ -1,4 +1,6 @@
 import { homedir } from 'node:os';
+import { log } from '../../launch-log.js';
+import { handOver, runSteps, type StageDef, stage, step, withTerminal } from '../../reporting/events.js';
 import type { UserSettings } from '../../user-settings.js';
 import { hostPorts } from '../../host-ports.js';
 import { detectClaudeGenericHub, ensureMessaging } from '../messaging/bridge.js';
@@ -9,28 +11,29 @@ import { resolveMicrophoneConsent } from '../microphone-consent.js';
 import { promptMicrophone } from '../microphone-prompt.js';
 import { pulseServer, voiceReadyInSandbox } from '../voice.js';
 import { shareClipboard } from './clipboard.js';
-import { copyHomeFiles, copyToSamePath, resolveHomeCopies } from './copy.js';
+import { copyHomeFiles, copyToSamePath, type HomeCopy, resolveHomeCopies } from './copy.js';
 import { applyKeybindings, linkGlobalConfig, updateClaudeInSandbox } from './host-sync.js';
 import { installLaunchLogPlugin, launchLogEnvArgs, pushLaunchLog, sandboxLaunchLogPaths } from './launch-log-sbx.js';
 import { type ExistingSandbox, inspectSandbox, kitFlags, KITS, missingKits, requireHostGitIdentity } from './kits.js';
 import { assertLimitsFitHost, limitChanges, limitFlags } from './limits.js';
 import { desiredMounts } from './mounts.js';
-import { applyNetworkAllow, ensureNetworkPolicyInitialized, networkPolicyStatus } from './network-policy.js';
+import { applyNetworkAllow, ensureNetworkPolicyInitialized, type NetworkPolicyStatus, networkPolicyStatus } from './network-policy.js';
 import { installHostPlugins } from './plugins.js';
-import { loadProjectSetup, runProjectSetup, setupContext } from './project-setup.js';
+import { loadProjectSetup, type ProjectSetup, runProjectSetup, setupContext } from './project-setup.js';
 import type { ResolvedProject } from './project.js';
 import { readSandboxRecord, type SandboxSpec, sbxStateDir, writeSandboxRecord } from './records.js';
 import { promptRecreate } from './recreate-prompt.js';
 import { sandboxHome } from './sandbox-home.js';
-import { requireOk, runCommand, runInherit } from './sbx-cli.js';
+import { requireOk, runCommand, runInherit, runReported } from '../../run-command.js';
 import { commitSandboxSettings, emptySettingsPlan, planHostSettings, readHostSettings } from './settings-plan.js';
-import { info, ok, runSteps, skip, stage, tagged, warn } from './stage-log.js';
+import { info, ok, skip, warn } from './stage-log.js';
 import { ensureTemplate } from './template.js';
 import { ensureLavishPort } from '../lavish-port.js';
 import { collectRtkGain } from '../rtk-gain.js';
 import { installRtkPlugin, RTK_PLUGIN_ENV, rtkHookCommand } from '../rtk-sbx.js';
 
-// The built-in sbx lifecycle of sbx-claude-code, in stages:
+// The built-in sbx lifecycle of sbx-claude-code, in stages, after the one that
+// runs the host checks (../host-steps.ts):
 //   probe      the reads, asked at once, and the image build when needed
 //   provision  network policy, then create or recreate-if-stale
 //   wake       one exec that starts a stopped sandbox and caches its $HOME, then
@@ -96,12 +99,14 @@ async function createSandbox(stateDir: string, project: ResolvedProject, spec: S
     `creating sandbox ${project.sandboxName} from ${project.image} with ${[...KITS.map((kit) => kit.ref), ...limits].join(' ')} ` +
       '(sbx assembles an image from it first, which can take a minute or more)',
   );
-  requireOk(
-    await runCommand([
-      'sbx', 'create', '--skills', 'readwrite', '--name', project.sandboxName, '--template', project.image, ...limits,
-      ...(project.clone ? ['--clone'] : []), 'claude', ...kitFlags(), ...spec.mounts,
-    ]),
-    'sbx create',
+  await step('sbx create', () =>
+    runReported(
+      [
+        'sbx', 'create', '--skills', 'readwrite', '--name', project.sandboxName, '--template', project.image, ...limits,
+        ...(project.clone ? ['--clone'] : []), 'claude', ...kitFlags(), ...spec.mounts,
+      ],
+      'sbx create',
+    ),
   );
   writeSandboxRecord(stateDir, project.sandboxName, spec);
   ok(`created sandbox ${project.sandboxName}`);
@@ -130,7 +135,9 @@ async function recreateIfStale(
     warn(`sandbox ${project.sandboxName} is out of date (${reasons.join('; ')}); kept as it is, since no terminal can confirm a recreate`);
     return;
   }
-  const choice = await promptRecreate({ sandboxName: project.sandboxName, reasons, holdsClone: existing.clone, canKeep });
+  const choice = await withTerminal(() =>
+    promptRecreate({ sandboxName: project.sandboxName, reasons, holdsClone: existing.clone, canKeep }),
+  );
   if (choice === 'abort') throw new Error('aborted');
   if (choice === 'keep') {
     warn(`sandbox ${project.sandboxName} kept as it is: ${reasons.join('; ')}`);
@@ -142,28 +149,47 @@ async function recreateIfStale(
   await createSandbox(stateDir, project, spec);
 }
 
-/** Runs every stage up to the launch, leaving a running sandbox ready for `sbx run` or `sbx exec`. */
-export async function prepareSandbox(options: LifecycleOptions): Promise<PreparedSandbox> {
+/** What the stages work from, checked before anything starts: a bad entry is the user's to fix. */
+export interface LaunchInputs extends LifecycleOptions {
+  home: string;
+  homeCopies: HomeCopy[];
+  limits: Pick<SandboxSpec, 'memory' | 'cpus'>;
+  mounts: string[];
+  projectSetup: ProjectSetup;
+}
+
+export async function checkLaunchInputs(options: LifecycleOptions): Promise<LaunchInputs> {
   const { project, userSettings } = options;
   const home = options.home ?? homedir();
-  const stateDir = sbxStateDir();
-  const ports = hostPorts();
-  const name = project.sandboxName;
-
-  // Checked before anything starts: a bad entry is the user's to fix.
   const homeCopies = resolveHomeCopies(userSettings.sbxCopyFiles ?? [], home);
   const limits = { memory: userSettings.sbxMemory, cpus: userSettings.sbxCpus };
   assertLimitsFitHost(limits);
-  const projectSetup = await loadProjectSetup(project.projectRoot);
-  const { mounts, warnings: mountWarnings } = desiredMounts(project.projectRoot, home);
+  const { mounts, warnings } = desiredMounts(project.projectRoot, home);
+  for (const w of warnings) warn(w);
+  return { ...options, home, homeCopies, limits, mounts, projectSetup: await loadProjectSetup(project.projectRoot) };
+}
 
-  const probe = await stage('probe', async () => {
+/**
+ * The stages up to the launch, which leave a running sandbox ready for `sbx run` or `sbx exec` and hand it to
+ * `onPrepared`. `inputs` is called once the first of them runs, since an earlier stage collects them.
+ */
+export function sandboxStages(inputs: () => LaunchInputs, onPrepared: (prepared: PreparedSandbox) => void): StageDef[] {
+  const stateDir = sbxStateDir();
+  const ports = hostPorts();
+  const plan = emptySettingsPlan(sandboxHookUrl(ports.relay));
+  let probed!: { policy: NetworkPolicyStatus; sandbox: ExistingSandbox | undefined; dockerfileHash: string };
+  let microphone = false;
+  let voice = false;
+  let rtkPluginDir: string | undefined;
+  let lavish: Record<string, string> = {};
+
+  const probe = async () => {
+    const { project } = inputs();
     info("asking at once: claude-generic hub, network policy, sandbox list (then what the sandbox was created with)");
-    for (const w of mountWarnings) warn(w);
     const [claudeGenericHub, policy, sandbox] = await Promise.all([
       detectClaudeGenericHub(),
       networkPolicyStatus(),
-      sandboxExists(name).then(async (exists) => (exists ? inspectSandbox(name) : undefined)),
+      sandboxExists(project.sandboxName).then(async (exists) => (exists ? inspectSandbox(project.sandboxName) : undefined)),
     ]);
     if (claudeGenericHub) {
       info(
@@ -171,48 +197,47 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
           "this sandbox as host sessions, through its stand-ins in Claude's session registry",
       );
     }
-    const dockerfileHash = await ensureTemplate(stateDir, project);
-    return { policy, sandbox, dockerfileHash };
-  });
+    probed = { policy, sandbox, dockerfileHash: await ensureTemplate(stateDir, project) };
+  };
 
-  await stage('provision', async () => {
-    await ensureNetworkPolicyInitialized(probe.policy);
+  const provision = async () => {
+    const { project, userSettings, projectSetup, mounts, limits } = inputs();
+    await ensureNetworkPolicyInitialized(probed.policy);
     await applyNetworkAllow([...(userSettings.sbxNetworkAllow ?? []), ...((await projectSetup.networkAllow?.()) ?? [])]);
-    const spec: SandboxSpec = { dockerfileHash: probe.dockerfileHash, mounts, ...limits };
-    if (probe.sandbox) {
-      await recreateIfStale(stateDir, project, spec, probe.sandbox);
+    const spec: SandboxSpec = { dockerfileHash: probed.dockerfileHash, mounts, ...limits };
+    if (probed.sandbox) {
+      await recreateIfStale(stateDir, project, spec, probed.sandbox);
     } else {
       await requireHostGitIdentity();
       await createSandbox(stateDir, project, spec);
     }
-  });
+  };
 
-  const microphone = await stage('wake', async () => {
+  const wake = async () => {
+    const name = inputs().project.sandboxName;
     info(`resolving $HOME in sandbox ${name} (starts it when stopped)`);
     info(`sandbox home: ${await sandboxHome(name)}`);
-    return resolveMicrophoneConsent({
+    microphone = await resolveMicrophoneConsent({
       statePath: localStatePath(),
       interactive: Boolean(process.stdin.isTTY),
       voiceAvailable: () => voiceReadyInSandbox(name),
-      prompt: promptMicrophone,
-      log: tagged,
+      prompt: () => withTerminal(promptMicrophone),
+      log,
     });
-  });
+  };
 
-  const hostSettings = readHostSettings(home);
-  const plan = emptySettingsPlan(sandboxHookUrl(ports.relay));
-  let voice = false;
-  let rtkPluginDir: string | undefined;
-  let lavish: Record<string, string> = {};
-  await stage('setup', () =>
-    runSteps([
+  const setup = async () => {
+    const { project, userSettings, projectSetup, home, homeCopies, copyPaths, rtkBinary, skipUpdate } = inputs();
+    const name = project.sandboxName;
+    const hostSettings = readHostSettings(home);
+    await runSteps([
       ['notifications', async () => {
-        const relaying = await ensureNotifyRelay(ports.relay, relayOptionsFrom(userSettings), tagged);
+        const relaying = await ensureNotifyRelay(ports.relay, relayOptionsFrom(userSettings), log);
         plan.hooks = relaying ? notifyHookRegistrations(plan.hookUrl, userSettings.notifyImmediate) : [];
       }],
       ['messaging', () => ensureMessaging(name, microphone)],
       ['lavish', async () => {
-        lavish = await ensureLavishPort(name, tagged, stateDir);
+        lavish = await ensureLavishPort(name, log, stateDir);
       }],
       ['voice', async () => {
         voice = microphone && (await voiceReadyInSandbox(name));
@@ -220,11 +245,11 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
       }],
       ['clipboard', () => shareClipboard(userSettings.sbxClipboard)],
       ['claude update', async () => {
-        if (options.skipUpdate) skip('claude update (--skip-update)');
+        if (skipUpdate) skip('claude update (--skip-update)');
         else await updateClaudeInSandbox(stateDir, name);
       }],
       ['copies', async () => {
-        if (options.copyPaths.length > 0) await copyToSamePath(name, options.copyPaths);
+        if (copyPaths.length > 0) await copyToSamePath(name, copyPaths);
         if (homeCopies.length > 0) await copyHomeFiles(name, homeCopies);
       }],
       ['host settings', async () => planHostSettings(plan, hostSettings)],
@@ -233,53 +258,61 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
       ['keybindings', () => applyKeybindings(name, home)],
       ['launch log', () => installLaunchLogPlugin(name)],
       ['rtk', async () => {
-        if (options.rtkBinary === undefined) skip('rtk: not going into the sandbox');
-        else rtkPluginDir = await installRtkPlugin(name, await sandboxHome(name), options.rtkBinary, tagged);
+        if (rtkBinary === undefined) skip('rtk: not going into the sandbox');
+        else rtkPluginDir = await installRtkPlugin(name, await sandboxHome(name), rtkBinary, log);
         if (rtkPluginDir !== undefined) plan.rtkHookCommand = rtkHookCommand(rtkPluginDir);
       }],
       ['rtk gain', async () => {
-        if (options.rtkBinary !== undefined) await collectRtkGain(name, 'launch', tagged);
+        if (rtkBinary !== undefined) await collectRtkGain(name, 'launch', log);
       }],
       ...(projectSetup.sandboxSetup
         ? [['project setup', () => runProjectSetup(projectSetup, setupContext(project))] as const]
         : []),
-    ]),
-  );
+    ]);
+  };
 
-  await stage('commit', () => commitSandboxSettings(name, plan));
+  const commit = async () => {
+    const { project, rtkBinary } = inputs();
+    const name = project.sandboxName;
+    await commitSandboxSettings(name, plan);
+    const envArgs = [...launchLogEnvArgs(await sandboxLaunchLogPaths(name), rtkPluginDir === undefined ? [] : [rtkPluginDir])];
+    if (voice) envArgs.push('-e', `PULSE_SERVER=${pulseServer(ports.voice)}`);
+    const env = { ...lavish, ...(rtkPluginDir !== undefined && RTK_PLUGIN_ENV) };
+    for (const [key, value] of Object.entries(env)) envArgs.push('-e', `${key}=${value}`);
+    onPrepared({ sandboxName: name, envArgs, hasRtk: rtkBinary !== undefined });
+  };
 
-  const envArgs = [...launchLogEnvArgs(await sandboxLaunchLogPaths(name), rtkPluginDir === undefined ? [] : [rtkPluginDir])];
-  if (voice) envArgs.push('-e', `PULSE_SERVER=${pulseServer(ports.voice)}`);
-  const env = { ...lavish, ...(rtkPluginDir !== undefined && RTK_PLUGIN_ENV) };
-  for (const [key, value] of Object.entries(env)) envArgs.push('-e', `${key}=${value}`);
-  return { sandboxName: name, envArgs, hasRtk: options.rtkBinary !== undefined };
+  return [
+    { name: 'probe', run: probe },
+    { name: 'provision', run: provision },
+    { name: 'wake', run: wake },
+    { name: 'setup', run: setup },
+    { name: 'commit', run: commit },
+  ];
 }
 
 /** Starts Claude in the prepared sandbox, in the launch folder, and returns its exit code. */
 export async function launchClaude(prepared: PreparedSandbox, project: ResolvedProject, claudeArgs: readonly string[]): Promise<number> {
-  return stage(
-    'launch',
-    async () => {
-      const cmd = [
-        // sbx refuses --clone for a sandbox that is not a clone.
-        'sbx', 'run', ...(project.clone ? ['--clone'] : []), '--name', prepared.sandboxName, '-w', project.launchDir, ...prepared.envArgs, 'claude',
-        ...(claudeArgs.length > 0 ? ['--', ...claudeArgs] : []),
-      ];
-      info(cmd.join(' '));
-      if (project.clone) info(`clone: to get the agent's commits, run on the host: git fetch sandbox-${prepared.sandboxName}`);
-      await pushLaunchLog(prepared.sandboxName);
-      return runInherit(cmd);
-    },
-    { close: false },
-  );
+  const cmd = [
+    // sbx refuses --clone for a sandbox that is not a clone.
+    'sbx', 'run', ...(project.clone ? ['--clone'] : []), '--name', prepared.sandboxName, '-w', project.launchDir, ...prepared.envArgs, 'claude',
+    ...(claudeArgs.length > 0 ? ['--', ...claudeArgs] : []),
+  ];
+  info(cmd.join(' '));
+  // The live progress leaves the last line on screen.
+  if (project.clone) info(`clone: to get the agent's commits, run on the host: git fetch sandbox-${prepared.sandboxName}`);
+  else info(`starting Claude in sandbox ${prepared.sandboxName}`);
+  await pushLaunchLog(prepared.sandboxName);
+  return handOver(() => runInherit(cmd));
 }
 
 /** What is left to do once Claude has exited. Never throws, so Claude's exit code stays the launcher's. */
 export async function afterClaude(prepared: PreparedSandbox): Promise<void> {
-  if (prepared.hasRtk) await stage('exit', () => collectRtkGain(prepared.sandboxName, 'exit', tagged), { close: false });
+  if (prepared.hasRtk) await stage('exit', () => collectRtkGain(prepared.sandboxName, 'exit', log), { close: false });
 }
 
 /** Opens an interactive bash in the prepared sandbox and returns its exit code. */
-export function openShell(prepared: PreparedSandbox): number {
-  return runInherit(['sbx', 'exec', '-it', prepared.sandboxName, 'bash']);
+export function openShell(prepared: PreparedSandbox): Promise<number> {
+  info(`opening bash in sandbox ${prepared.sandboxName}`);
+  return handOver(() => runInherit(['sbx', 'exec', '-it', prepared.sandboxName, 'bash']));
 }

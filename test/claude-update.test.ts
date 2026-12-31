@@ -9,7 +9,7 @@ import {
   updateClaudeCode,
   updatedToday,
 } from '../src/claude-update.js';
-import { plainLines } from '../src/launch-log.js';
+import { plainLines } from '../src/reporting/plain.js';
 
 function withTmpDir(run: (dir: string) => void): void {
   const dir = mkdtempSync(join(tmpdir(), 'claude-update-test-'));

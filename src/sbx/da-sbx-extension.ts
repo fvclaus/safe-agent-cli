@@ -3,17 +3,17 @@ import {
   ErrorWithFixCommands,
   LAUNCH_LOG_PLUGIN_DIR,
   LAUNCH_LOG_PLUGIN_FILES,
-  LEVEL_LABELS,
   serializeLaunchLog,
   type LaunchLogEntry,
-  type LaunchLogLevel,
   type Log,
 } from '../launch-log.js';
+import type { LaunchLogLevel } from '../reporting/events.js';
+import { LEVEL_LABELS } from '../reporting/plain.js';
 import { runHostSteps } from './host-steps.js';
 import { ensureLavishPort } from './lavish-port.js';
 import { collectRtkGain } from './rtk-gain.js';
 import { hostRtk, installRtkPlugin, RTK_PLUGIN_ENV, rtkHookCommand, rtkHookGroup, type HostRtk } from './rtk-sbx.js';
-import { requireOk, runCommand } from './lifecycle/sbx-cli.js';
+import { requireOk, runCommand } from '../run-command.js';
 
 // safe-agent-cli as an extension of claude-sbx.
 //

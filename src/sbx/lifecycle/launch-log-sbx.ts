@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { LAUNCH_LOG_ENV, LAUNCH_LOG_PLUGIN_DIR, LAUNCH_LOG_PLUGIN_FILES, writeLaunchLogFile } from '../../launch-log.js';
 import { sandboxHome } from './sandbox-home.js';
-import { copyIntoSandbox, requireOk, runCommand } from './sbx-cli.js';
+import { requireOk, runCommand } from '../../run-command.js';
+import { copyIntoSandbox } from './sbx-cli.js';
 import { ok } from './stage-log.js';
 
 // The launch-log mod (src/launch-log-plugin) runs inside the sandbox's Claude

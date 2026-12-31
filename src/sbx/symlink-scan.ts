@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, readlinkSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readdir, readlink } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 
 // sbx only mounts the project dir into the sandbox. A symlink inside the
@@ -63,19 +64,19 @@ export function classifySymlinkTarget(
   return { kind: 'candidate', target: absoluteTarget };
 }
 
-export function scanForExternalSymlinks(
+export async function scanForExternalSymlinks(
   projectRoot: string,
   options: { excludeDirs?: string[]; warnMs?: number } = {},
-): SymlinkScanResult {
+): Promise<SymlinkScanResult> {
   const excludeDirs = new Set([...DEFAULT_SYMLINK_SCAN_EXCLUDE_DIRS, ...(options.excludeDirs ?? [])]);
   const warnMs = options.warnMs ?? DEFAULT_SYMLINK_SCAN_WARN_MS;
   const result: SymlinkScanResult = { candidates: [], warnings: [], errors: [] };
 
-  function walk(dir: string): void {
+  async function walk(dir: string): Promise<void> {
     const start = performance.now();
     let entries;
     try {
-      entries = readdirSync(dir, { withFileTypes: true });
+      entries = await readdir(dir, { withFileTypes: true });
     } catch {
       return; // unreadable dir — nothing we can do
     }
@@ -91,7 +92,7 @@ export function scanForExternalSymlinks(
       if (entry.isSymbolicLink()) {
         let rawTarget: string;
         try {
-          rawTarget = readlinkSync(full);
+          rawTarget = await readlink(full);
         } catch {
           continue;
         }
@@ -108,11 +109,11 @@ export function scanForExternalSymlinks(
             break;
         }
       } else if (entry.isDirectory()) {
-        walk(full);
+        await walk(full);
       }
     }
   }
 
-  walk(projectRoot);
+  await walk(projectRoot);
   return result;
 }

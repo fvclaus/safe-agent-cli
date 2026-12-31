@@ -20,11 +20,11 @@ function git(root: string, ...args: string[]): void {
   if (result.status !== 0) throw new Error(`git ${args.join(' ')}: ${result.stderr}`);
 }
 
-function withRepo(run: (root: string) => void): void {
+async function withRepo(run: (root: string) => void | Promise<void>): Promise<void> {
   const root = mkdtempSync(join(tmpdir(), 'clone-mode-test-'));
   try {
     git(root, 'init', '-q');
-    run(root);
+    await run(root);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -66,7 +66,7 @@ describe('symlinkCopyPath', () => {
 
 describe('gitTrackedPaths', () => {
   test('holds committed and staged files, symlinks included, as absolute paths', () =>
-    withRepo((root) => {
+    withRepo(async (root) => {
       const committed = write(root, 'sub/a.txt');
       symlinkSync('/etc/hostname', join(root, 'tracked-link'));
       git(root, 'add', '.');
@@ -74,13 +74,13 @@ describe('gitTrackedPaths', () => {
       const staged = write(root, 'b.txt');
       git(root, 'add', 'b.txt');
       symlinkSync('/etc/hostname', join(root, 'untracked-link'));
-      expect([...gitTrackedPaths(root)].sort()).toEqual([staged, committed, join(root, 'tracked-link')].sort());
+      expect([...(await gitTrackedPaths(root))].sort()).toEqual([staged, committed, join(root, 'tracked-link')].sort());
     }));
 });
 
 describe('uncommittedPaths', () => {
   test('lists modified, staged, deleted, renamed and untracked files, not ignored ones', () =>
-    withRepo((root) => {
+    withRepo(async (root) => {
       write(root, '.gitignore', 'ignored.txt\n');
       write(root, 'modified.txt');
       write(root, 'deleted.txt');
@@ -94,7 +94,7 @@ describe('uncommittedPaths', () => {
       git(root, 'add', 'staged.txt');
       write(root, 'dir/untracked.txt');
       write(root, 'ignored.txt');
-      expect(uncommittedPaths(root).sort()).toEqual(
+      expect((await uncommittedPaths(root)).sort()).toEqual(
         ['deleted.txt', 'dir/untracked.txt', 'modified.txt', 'new name.txt', 'staged.txt'].sort(),
       );
     }));
@@ -102,13 +102,13 @@ describe('uncommittedPaths', () => {
 
 describe('notIgnoredPaths', () => {
   test('returns the paths git does not ignore, tracked ones included', () =>
-    withRepo((root) => {
+    withRepo(async (root) => {
       write(root, '.gitignore', 'CLAUDE.local.md\n');
       const tracked = write(root, 'tracked.txt');
       git(root, 'add', '.');
       git(root, 'commit', '-qm', 'init');
       const md = write(root, 'CLAUDE.local.md');
       const settings = write(root, '.claude/settings.local.json', '{}\n');
-      expect(notIgnoredPaths(root, [md, settings, tracked])).toEqual([settings, tracked]);
+      expect(await notIgnoredPaths(root, [md, settings, tracked])).toEqual([settings, tracked]);
     }));
 });

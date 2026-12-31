@@ -13,7 +13,8 @@ import {
   verifyBwrapStubOrExit,
   type PathInfo,
 } from '../src/bwrap-stub.js';
-import { type Log, plainLines } from '../src/launch-log.js';
+import { type Log } from '../src/launch-log.js';
+import { plainLines } from '../src/reporting/plain.js';
 
 class Exit extends Error {
   constructor(readonly code: number) {

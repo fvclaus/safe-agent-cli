@@ -4,18 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import chalk from 'chalk';
-import {
-  ErrorWithFixCommands,
-  fixCommandsLogged,
-  launchLogEntries,
-  log,
-  logFatal,
-  offerToCopyFixCommands,
-  plainLines,
-  resetLaunchLog,
-  serializeLaunchLog,
-  writeLaunchLogFile,
-} from '../src/launch-log.js';
+import { ErrorWithFixCommands, fixCommandsLogged, launchLogEntries, log, logFatal, offerToCopyFixCommands, resetLaunchLog, serializeLaunchLog, writeLaunchLogFile } from '../src/launch-log.js';
+import { plainLines } from '../src/reporting/plain.js';
 
 describe('plainLines', () => {
   test('labels every line, drops blank ones and strips colors', () => {

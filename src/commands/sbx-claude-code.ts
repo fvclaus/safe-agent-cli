@@ -4,11 +4,14 @@ import { SKIP_SETTINGS_SCHEMA_FLAG } from '../claude-settings-validation.js';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { log, logFatal } from '../launch-log.js';
+import { startReporting } from '../reporting/display.js';
+import { runStages, step, withTerminal } from '../reporting/events.js';
+import { launchLogPath, sbxStateDir } from '../sbx/lifecycle/records.js';
 import { hostPorts } from '../host-ports.js';
 import { runHostSteps } from '../sbx/host-steps.js';
 import { sbxProjectRoot } from '../sbx/project-root.js';
 import { ensureSbxDaemon } from '../sbx/lifecycle/daemon.js';
-import { afterClaude, isCloneSandbox, launchClaude, openShell, prepareSandbox } from '../sbx/lifecycle/lifecycle.js';
+import { afterClaude, checkLaunchInputs, isCloneSandbox, launchClaude, type LaunchInputs, openShell, type PreparedSandbox, sandboxStages } from '../sbx/lifecycle/lifecycle.js';
 import { assertSandboxSuffix, resolveProject, sandboxNameFor } from '../sbx/lifecycle/project.js';
 import { runHub } from '../sbx/messaging/bridge.js';
 
@@ -132,6 +135,11 @@ Project setup: a project can ship <project>/sbx/sbx.setup.ts, exporting
   print with ctx.log and ctx.warn. The types are in
   src/sbx/lifecycle/project-setup.ts.
 
+Output: on a terminal, live progress with one row per stage and the warnings;
+  otherwise, or with SAFE_AGENT_CLI_PLAIN_LOG=1, NO_COLOR or TERM=dumb, plain
+  lines. The full log of a sandbox's last launch is in
+  ~/.local/state/safe-agent-cli/sbx/launches/<sandbox>.log.
+
 State: ~/.local/state/safe-agent-cli/sbx/ ($XDG_STATE_HOME/safe-agent-cli/sbx).
 `);
 }
@@ -148,33 +156,47 @@ async function main(): Promise<void> {
     printHelp();
     return;
   }
-  // Before the host steps, whose GitHub check is the launch's first other sbx command.
-  await ensureSbxDaemon();
   const projectRoot = sbxProjectRoot();
   if (args.clone && !existsSync(join(projectRoot, '.git'))) throw new Error(`--clone needs a git repository, and ${projectRoot} is none`);
   const sandboxName = sandboxNameFor(projectRoot, args.name);
-  const clone = args.clone || (await isCloneSandbox(sandboxName));
-  if (clone) log('info', `sandbox ${sandboxName} works on its own clone of ${projectRoot}`);
-  const { copyPaths, userSettings, rtk } = await runHostSteps({
-    skipSettingsSchema: args.skipSettingsSchema,
-    log,
-    projectRoot,
-    clone,
-    workDir: process.cwd(),
-    interactive: Boolean(process.stdin.isTTY),
-    stopWithoutTerminal: false,
-  });
-  const project = resolveProject(userSettings.sbxDockerfile, { sandboxName, clone });
-  const prepared = await prepareSandbox({
-    project,
-    userSettings,
-    copyPaths,
-    ...(rtk.kind === 'ready' && { rtkBinary: rtk.binary }),
-    skipUpdate: args.skipUpdate,
-  });
-  if (args.command === 'shell') process.exit(openShell(prepared));
-  const exitCode = await launchClaude(prepared, project, args.claudeArgs);
-  await afterClaude(prepared);
+  startReporting(launchLogPath(sbxStateDir(), sandboxName));
+
+  let inputs!: LaunchInputs;
+  let prepared!: PreparedSandbox;
+  let exitCode = 0;
+  const hostChecks = async () => {
+    // Before the host steps, whose GitHub check is the launch's first other sbx command.
+    await step('sbx daemon', () => ensureSbxDaemon());
+    const clone = args.clone || (await isCloneSandbox(sandboxName));
+    if (clone) log('info', `sandbox ${sandboxName} works on its own clone of ${projectRoot}`);
+    const { copyPaths, userSettings, rtk } = await runHostSteps({
+      skipSettingsSchema: args.skipSettingsSchema,
+      log,
+      projectRoot,
+      clone,
+      workDir: process.cwd(),
+      interactive: Boolean(process.stdin.isTTY),
+      stopWithoutTerminal: false,
+      withTerminal,
+      step,
+    });
+    inputs = await checkLaunchInputs({
+      project: resolveProject(userSettings.sbxDockerfile, { sandboxName, clone }),
+      userSettings,
+      copyPaths,
+      ...(rtk.kind === 'ready' && { rtkBinary: rtk.binary }),
+      skipUpdate: args.skipUpdate,
+    });
+  };
+  const session = async () => {
+    exitCode = await (args.command === 'shell' ? openShell(prepared) : launchClaude(prepared, inputs.project, args.claudeArgs));
+  };
+  await runStages([
+    { name: 'host checks', run: hostChecks },
+    ...sandboxStages(() => inputs, (p) => { prepared = p; }),
+    { name: args.command === 'shell' ? 'shell' : 'launch', run: session, close: false },
+  ]);
+  if (args.command !== 'shell') await afterClaude(prepared);
   process.exit(exitCode);
 }
 

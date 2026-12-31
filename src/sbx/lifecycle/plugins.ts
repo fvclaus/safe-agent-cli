@@ -1,5 +1,5 @@
 import { canonicalPluginIds, isPlainObject, OFFICIAL_MARKETPLACE } from './settings-plan.js';
-import { runCommand } from './sbx-cli.js';
+import { runCommand } from '../../run-command.js';
 import { info, warn } from './stage-log.js';
 
 export interface PluginInstallPlan {

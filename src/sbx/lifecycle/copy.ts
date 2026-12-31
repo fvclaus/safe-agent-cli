@@ -2,7 +2,8 @@ import { realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, posix } from 'node:path';
 import { sandboxHome } from './sandbox-home.js';
-import { copyIntoSandbox, requireOk, runCommand } from './sbx-cli.js';
+import { requireOk, runCommand } from '../../run-command.js';
+import { copyIntoSandbox } from './sbx-cli.js';
 import { ok } from './stage-log.js';
 
 // Two kinds of host files are copied into the sandbox on every launch, one

@@ -48,7 +48,7 @@ export function claudeSettingsPaths(home = homedir(), project = process.cwd()): 
 export interface ValidateOptions {
   skipSchema: boolean;
   /** Called only when the schema is needed. */
-  claudeVersion: () => ClaudeVersionResult;
+  claudeVersion: () => ClaudeVersionResult | Promise<ClaudeVersionResult>;
   cachePath: string;
   fetchSchema?: SchemaFetcher;
 }
@@ -111,7 +111,7 @@ export async function validateClaudeSettingsFiles(paths: string[], options: Vali
   }
   if (options.skipSchema || parsed.length === 0) return result;
 
-  const versionResult = options.claudeVersion();
+  const versionResult = await options.claudeVersion();
   const claudeVersion = 'version' in versionResult ? versionResult.version : undefined;
   if ('unknown' in versionResult) result.claudeVersionUnknown = versionResult.unknown;
 

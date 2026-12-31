@@ -145,11 +145,13 @@ through the `sandbox-<name>` remote on the host.
 ## sbx launches with the built-in lifecycle (`sbx-claude-code`)
 
 `sbx-claude-code` runs the sbx host steps (above) for the launch folder, then creates, maintains and launches
-the sandbox itself, in stages (`src/sbx/lifecycle/lifecycle.ts`): probe (sbx reads at once, image build),
+the sandbox itself, in stages (`src/sbx/lifecycle/lifecycle.ts`): host checks (the daemon and the host steps, each a
+step), probe (sbx reads at once, image build),
 provision (network policy, create or recreate-if-stale), wake (one exec, caches the sandbox's `$HOME`), setup
 (steps at once), commit (the one write of the sandbox's `~/.claude/settings.json`), launch (`sbx run -w <launch
-folder>`), exit (once Claude has exited, adds the sandbox's rtk statistics to the host's). Its lines carry
-`[stage/step]` after the level prefix (`src/sbx/lifecycle/stage-log.ts`). Linux only.
+folder>`), exit (once Claude has exited, adds the sandbox's rtk statistics to the host's). They are one
+list, passed to `runStages`, which also announces them to the live progress (see "Reporting" in CLAUDE.md); log lines
+carry `[stage/step]` after the level prefix. Linux only.
 `sbx-claude-code shell` prepares the sandbox the same way and opens bash instead of Claude.
 
 - The sbx daemon (`src/sbx/lifecycle/daemon.ts`) is started before the host steps, whose GitHub check would
@@ -217,4 +219,5 @@ folder>`), exit (once Claude has exited, adds the sandbox's rtk statistics to th
   Without a terminal and a saved yes, voice stays off. The hub's version names its microphone setting, so a launch with
   the other setting replaces the hub; the spokes reconnect by themselves.
 - Records live one file per sandbox and per image under `$XDG_STATE_HOME/safe-agent-cli/sbx/` (default
-  `~/.local/state`), next to the hub's and relay's logs (`src/sbx/lifecycle/records.ts`).
+  `~/.local/state`), next to the hub's and relay's logs and `launches/<sandbox>.log`, the full log of the sandbox's last
+  launch (`src/sbx/lifecycle/records.ts`).

@@ -15,7 +15,7 @@ import {
   type EffortLevelUpdateChoice,
   type EffortLevelUpdatePromptProps,
 } from '../src/default-effort-level-prompt.js';
-import { plainLines } from '../src/launch-log.js';
+import { plainLines } from '../src/reporting/plain.js';
 
 
 let home: string;

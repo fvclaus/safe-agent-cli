@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { Log } from '../launch-log.js';
 import { stateDir } from '../state-files.js';
-import { runCommand } from './lifecycle/sbx-cli.js';
+import { runCommand } from '../run-command.js';
 
 // `rtk gain` on the host, sandboxes included. rtk records every command in a
 // SQLite database, history.db, and the rtk of a sandbox (see rtk-sbx.ts) has

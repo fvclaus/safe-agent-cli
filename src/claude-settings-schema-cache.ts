@@ -1,7 +1,7 @@
-import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { runCommand } from './run-command.js';
 
 // The schemastore settings schema, cached for the installed Claude version.
 // schemastore publishes one unversioned schema, so the version is not a
@@ -29,16 +29,13 @@ export function parseClaudeVersion(output: string): string | undefined {
   return /^(\d+\.\d+\.\d+\S*)/.exec(output.trim())?.[1];
 }
 
-export function detectClaudeVersion(): ClaudeVersionResult {
-  const result = spawnSync('claude', ['--version'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: CLAUDE_VERSION_TIMEOUT_MS,
-  });
-  if (result.error !== undefined) return { unknown: `claude --version could not run: ${result.error.message}` };
-  if (result.status !== 0) return { unknown: `claude --version exited with status ${result.status ?? 'unknown'}` };
-  const version = parseClaudeVersion(result.stdout ?? '');
-  if (version === undefined) return { unknown: `claude --version printed no version: ${JSON.stringify((result.stdout ?? '').trim())}` };
+export async function detectClaudeVersion(): Promise<ClaudeVersionResult> {
+  const result = await runCommand(['claude', '--version'], { timeoutMs: CLAUDE_VERSION_TIMEOUT_MS });
+  if (result.exitCode !== 0) {
+    return { unknown: `claude --version failed: ${result.stderr.trim() || `exit code ${result.exitCode}`}` };
+  }
+  const version = parseClaudeVersion(result.stdout);
+  if (version === undefined) return { unknown: `claude --version printed no version: ${JSON.stringify(result.stdout.trim())}` };
   return { version };
 }
 

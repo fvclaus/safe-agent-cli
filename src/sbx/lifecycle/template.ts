@@ -6,7 +6,8 @@ import { localIsoTimestamp, updatedToday } from '../../claude-update.js';
 import { readJsonFile, writeJsonFile } from '../../state-files.js';
 import { DEFAULT_DOCKERFILE, DEFAULT_IMAGE, type ResolvedProject } from './project.js';
 import { readTemplateRecord, writeTemplateRecord } from './records.js';
-import { requireOk, runCommand, runInherit } from './sbx-cli.js';
+import { step } from '../../reporting/events.js';
+import { requireOk, runCommand, runReported } from '../../run-command.js';
 import { info, ok, skip, warn } from './stage-log.js';
 
 function sha256(...parts: string[]): string {
@@ -99,22 +100,22 @@ async function ensureImage(
     skip(`image ${image} is current (${dockerfile} and its base images unchanged)`);
     return;
   }
-  info(`building ${image} from ${dockerfile}`);
-  const build = runInherit(['docker', 'build', '-t', image, '-f', dockerfile, dirname(dockerfile)]);
-  if (build !== 0) throw new Error(`docker build of ${image} failed with exit code ${build}`);
+  await step(`image ${image}`, async () => {
+    info(`building ${image} from ${dockerfile}`);
+    await runReported(['docker', 'build', '-t', image, '-f', dockerfile, dirname(dockerfile)], `docker build of ${image}`);
 
-  const tarDir = mkdtempSync(join(tmpdir(), 'safe-agent-cli-image-'));
-  const tarball = join(tarDir, 'image.tar');
-  try {
-    info(`exporting ${image} (docker save)`);
-    const save = runInherit(['docker', 'save', image, '-o', tarball]);
-    if (save !== 0) throw new Error(`docker save of ${image} failed with exit code ${save}`);
-    info(`image size: ${formatBytes(statSync(tarball).size)}`);
-    info(`loading ${image} into sbx (sbx template load)`);
-    requireOk(await runCommand(['sbx', 'template', 'load', tarball]), 'sbx template load');
-  } finally {
-    rmSync(tarDir, { recursive: true, force: true });
-  }
+    const tarDir = mkdtempSync(join(tmpdir(), 'safe-agent-cli-image-'));
+    const tarball = join(tarDir, 'image.tar');
+    try {
+      info(`exporting ${image} (docker save)`);
+      requireOk(await runCommand(['docker', 'save', image, '-o', tarball]), `docker save of ${image}`);
+      info(`image size: ${formatBytes(statSync(tarball).size)}`);
+      info(`loading ${image} into sbx (sbx template load)`);
+      requireOk(await runCommand(['sbx', 'template', 'load', tarball]), 'sbx template load');
+    } finally {
+      rmSync(tarDir, { recursive: true, force: true });
+    }
+  });
   writeTemplateRecord(stateDir, image, { dockerfileHash: hash });
   ok(`image ${image} built and loaded`);
 }

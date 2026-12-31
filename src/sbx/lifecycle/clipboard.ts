@@ -1,4 +1,4 @@
-import { runCommand } from './sbx-cli.js';
+import { runCommand } from '../../run-command.js';
 import { ok, skip, warn } from './stage-log.js';
 
 // sbx keeps sandboxes away from the host's clipboard unless told otherwise.

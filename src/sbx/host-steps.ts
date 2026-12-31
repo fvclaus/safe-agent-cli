@@ -68,24 +68,86 @@ export interface HostStepsOptions {
   withTerminal?: WithTerminal;
   /** sbx clones the repository instead of mounting it — see clone-mode.ts. */
   clone?: boolean;
-  /** Runs after the check for generated CLAUDE.local.md files of other folders, before anything else. */
-  afterGeneratedClaudeMdCheck?: () => void;
+  /** Runs each check as a named step of the caller's progress; default: the check just runs. */
+  step?: RunStep;
 }
 
+export type RunStep = <T>(name: string, body: () => Promise<T>) => Promise<T>;
+
 export async function runHostSteps(options: HostStepsOptions): Promise<HostStepsResult> {
-  const { log, projectRoot, workDir, interactive, withTerminal = (body) => body() } = options;
-  await resolveForeignGeneratedClaudeMds(workDir, log, {
-    interactive,
-    prompt: (files) => withTerminal(() => promptForeignGeneratedClaudeMds(files)),
+  const { log, projectRoot, workDir, interactive, withTerminal = (body) => body(), step = (_name, body) => body() } = options;
+
+  await step("other folders' CLAUDE.local.md", () =>
+    resolveForeignGeneratedClaudeMds(workDir, log, {
+      interactive,
+      prompt: (files) => withTerminal(() => promptForeignGeneratedClaudeMds(files)),
+    }),
+  );
+  await step('Claude settings', () =>
+    verifyClaudeSettings(claudeSettingsPaths(homedir(), workDir), options.skipSettingsSchema, log),
+  );
+  const github = await step('github', () => checkGithub(workDir, log));
+  await step('dangling worktrees', () =>
+    resolveDanglingWorktrees(workDir, log, { interactive }, {
+      prompt: (root, worktrees) => withTerminal(() => promptDanglingWorktrees(root, worktrees)),
+    }),
+  );
+  const userSettings = await step('project defaults', async () => {
+    ensureClaudeSandboxSetting(false, log, workDir);
+    await ensureDefaultEffortLevel(log, {
+      cwd: workDir,
+      isInteractive: interactive,
+      stopWithoutTerminal: options.stopWithoutTerminal,
+      prompt: (props) => withTerminal(() => promptEffortLevelUpdate(props)),
+    });
+    const settings = loadUserSettings();
+    ensureDefaultModel(settings.defaultClaudeModel, log, workDir);
+    return settings;
   });
-  options.afterGeneratedClaudeMdCheck?.();
+  const rtk = await step('rtk', async () => {
+    if (userSettings.checkRtk) verifyRtkVersion(log);
+    const found = hostRtk();
+    logHostRtk(found, log);
+    return found;
+  });
+  const { copies, copyPaths: symlinkCopyPaths } = await step('symlinks', () =>
+    planSymlinkCopies(options, withTerminal, userSettings.sbxSymlinkScanExcludeDirs),
+  );
+  const { claudeFragmentsDir } = userSettings;
+  if (claudeFragmentsDir) {
+    await step('CLAUDE.local.md', async () => {
+      const dir = expandHome(claudeFragmentsDir, homedir());
+      // gcp is not wired up for sbx, so fragments scoped to it never match here.
+      const result = generateClaudeLocalMd(
+        dir,
+        workDir,
+        { isolation: 'sbx', github, githubMasked: false, gcp: false, rtk: rtk.kind === 'ready' },
+        symlinkCopyPaths,
+      );
+      log('ok', `generated CLAUDE.local.md from ${formatGenerateSummary(result, dir)}`);
+    });
+  }
+  const localFiles = options.clone ? await step('clone', () => prepareCloneLocalFiles(projectRoot, workDir, log)) : [];
 
-  await verifyClaudeSettings(claudeSettingsPaths(homedir(), workDir), options.skipSettingsSchema, log);
+  // Skills reach the sandbox through sbx's own skill store; this only checks
+  // that the store matches ~/.claude/skills — see skill-store-drift.ts.
+  await step('skill store', async () => {
+    const store = await checkSkillStore(homedir(), LAUNCH_LOG_PLUGIN_NAME);
+    for (const f of store.fixed) log('ok', f);
+    for (const w of store.warnings) log('warning', w);
+    if (store.warnings.length === 0) log('ok', 'sbx skill store matches ~/.claude/skills');
+  });
 
-  // sbx proxies GitHub credentials into the container itself (see
-  // github-secret.ts): there is no --gh flag to wire up, only whether a
-  // global "github" service secret is configured.
-  const github = isGithubConfiguredGlobally();
+  return { github, copies, copyPaths: [...symlinkCopyPaths, ...localFiles], userSettings, rtk };
+}
+
+/**
+ * Whether GitHub access is configured; a git repository needs it. sbx proxies GitHub credentials into the container
+ * itself (see github-secret.ts): there is no --gh flag to wire up, only whether a global "github" service secret is
+ * configured.
+ */
+async function checkGithub(workDir: string, log: Log): Promise<boolean> {
+  const github = await isGithubConfiguredGlobally();
   log('ok', `github: ${github ? 'configured (global sbx secret)' : 'not configured'}`);
   const detectedGitDir = gitDir(workDir);
   if (detectedGitDir !== undefined && !github) {
@@ -93,80 +155,38 @@ export async function runHostSteps(options: HostStepsOptions): Promise<HostSteps
       'sbx secret set github',
     ]);
   }
-  await resolveDanglingWorktrees(workDir, log, { interactive }, {
-    prompt: (root, worktrees) => withTerminal(() => promptDanglingWorktrees(root, worktrees)),
-  });
+  return github;
+}
 
-  ensureClaudeSandboxSetting(false, log, workDir);
-  await ensureDefaultEffortLevel(log, {
-    cwd: workDir,
-    isInteractive: interactive,
-    stopWithoutTerminal: options.stopWithoutTerminal,
-    prompt: (props) => withTerminal(() => promptEffortLevelUpdate(props)),
-  });
-  const userSettings = loadUserSettings();
-  ensureDefaultModel(userSettings.defaultClaudeModel, log, workDir);
-  if (userSettings.checkRtk) verifyRtkVersion(log);
-  const rtk = hostRtk();
-  logHostRtk(rtk, log);
-
-  // Project symlinks whose target lives outside the project dir (e.g. `.env`
-  // -> a real secrets file under $HOME) dangle inside sbx, since only the
-  // project dir is mounted in. Approved targets are copied in — see
-  // symlink-copies.ts.
-  const symlinkPlan = await resolveSymlinkCopyPlan({
+/**
+ * Project symlinks whose target lives outside the project dir (e.g. `.env` -> a real secrets file under $HOME) dangle
+ * inside sbx, since only the project dir is mounted in. Approved targets are copied in — see symlink-copies.ts.
+ */
+async function planSymlinkCopies(
+  { log, projectRoot, interactive, stopWithoutTerminal, clone }: HostStepsOptions,
+  withTerminal: WithTerminal,
+  excludeDirs: string[] | undefined,
+): Promise<Pick<HostStepsResult, 'copies' | 'copyPaths'>> {
+  const plan = await resolveSymlinkCopyPlan({
     projectRoot,
     interactive,
-    stopWithoutTerminal: options.stopWithoutTerminal,
+    stopWithoutTerminal,
     prompt: (root, candidates) => withTerminal(() => promptSymlinkChecklist(root, candidates)),
-    ...(userSettings.sbxSymlinkScanExcludeDirs !== undefined && {
-      excludeDirs: userSettings.sbxSymlinkScanExcludeDirs,
-    }),
+    ...(excludeDirs !== undefined && { excludeDirs }),
   });
-  for (const warning of symlinkPlan.warnings) {
-    log('warning', warning);
-  }
-  if (symlinkPlan.errors.length > 0) {
-    throw new Error(symlinkPlan.errors.join('\n'));
-  }
-  for (const declined of symlinkPlan.declined) {
-    log('skip', `not exposing ${declined.source} -> ${declined.target} (declined)`);
-  }
-  const tracked = options.clone ? gitTrackedPaths(projectRoot) : undefined;
-  const symlinkCopyPaths = symlinkPlan.copies.map((c) => symlinkCopyPath(c, tracked));
-  throwOnUncopyable(symlinkCopyPaths);
-  if (symlinkPlan.copies.length > 0) {
+  for (const warning of plan.warnings) log('warning', warning);
+  if (plan.errors.length > 0) throw new Error(plan.errors.join('\n'));
+  for (const declined of plan.declined) log('skip', `not exposing ${declined.source} -> ${declined.target} (declined)`);
+  const tracked = clone ? await gitTrackedPaths(projectRoot) : undefined;
+  const copyPaths = plan.copies.map((c) => symlinkCopyPath(c, tracked));
+  throwOnUncopyable(copyPaths);
+  if (copyPaths.length > 0) {
     log(
-      'ok', `copying ${symlinkPlan.copies.length} symlink target file(s) into the sandbox ` +
-        `(one-way, refreshed every launch): ${symlinkCopyPaths.join(', ')}`,
+      'ok', `copying ${copyPaths.length} symlink target file(s) into the sandbox ` +
+        `(one-way, refreshed every launch): ${copyPaths.join(', ')}`,
     );
   }
-
-  if (userSettings.claudeFragmentsDir) {
-    const dir = expandHome(userSettings.claudeFragmentsDir, homedir());
-    // gcp is not wired up for sbx, so fragments scoped to it never match here.
-    const result = generateClaudeLocalMd(
-      dir,
-      workDir,
-      { isolation: 'sbx', github, githubMasked: false, gcp: false, rtk: rtk.kind === 'ready' },
-      symlinkCopyPaths,
-    );
-    log('ok', `generated CLAUDE.local.md from ${formatGenerateSummary(result, dir)}`);
-  }
-
-  const copyPaths = [...symlinkCopyPaths];
-  if (options.clone) {
-    copyPaths.push(...prepareCloneLocalFiles(projectRoot, workDir, log));
-  }
-
-  // Skills reach the sandbox through sbx's own skill store; this only checks
-  // that the store matches ~/.claude/skills — see skill-store-drift.ts.
-  const store = checkSkillStore(homedir(), LAUNCH_LOG_PLUGIN_NAME);
-  for (const f of store.fixed) log('ok', f);
-  for (const w of store.warnings) log('warning', w);
-  if (store.warnings.length === 0) log('ok', 'sbx skill store matches ~/.claude/skills');
-
-  return { github, copies: symlinkPlan.copies, copyPaths, userSettings, rtk };
+  return { copies: plan.copies, copyPaths };
 }
 
 /** Stops the launch when a file to copy is one sbx cannot copy in. */
@@ -183,17 +203,17 @@ function throwOnUncopyable(paths: string[]): void {
  * Clone mode: the work folder's local files to copy into the clone, after warning about what the clone lacks
  * or could pick up — see clone-mode.ts.
  */
-function prepareCloneLocalFiles(projectRoot: string, workDir: string, log: Log): string[] {
+async function prepareCloneLocalFiles(projectRoot: string, workDir: string, log: Log): Promise<string[]> {
   const localFiles = cloneLocalFiles(workDir);
   throwOnUncopyable(localFiles);
   if (localFiles.length > 0) {
     log('ok', `clone: copying ${localFiles.join(', ')} into the clone (one-way, refreshed every launch)`);
   }
-  for (const path of notIgnoredPaths(projectRoot, localFiles)) {
+  for (const path of await notIgnoredPaths(projectRoot, localFiles)) {
     log('warning', `clone: ${path} is not ignored by git; the agent could commit the copy in the clone`);
   }
   const local = new Set(localFiles);
-  const uncommitted = uncommittedPaths(projectRoot).filter((p) => !local.has(join(projectRoot, p)));
+  const uncommitted = (await uncommittedPaths(projectRoot)).filter((p) => !local.has(join(projectRoot, p)));
   if (uncommitted.length > 0) {
     log(
       'warning',

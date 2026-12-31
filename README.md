@@ -6,7 +6,7 @@ Wrapper CLIs for launching Claude Code or Codex with scoped GitHub and GCP crede
 
 - `safe-claude-code` — launch Claude Code with scoped credentials under the bwrap-based sandbox setup
 - `safe-codex` — launch Codex with scoped credentials
-- `sbx-claude-code` — prepare the project on the host, then create, maintain and launch the sbx sandbox itself (image, mounts, network policy, plugins and settings, cross-session messaging, voice, desktop notifications; Linux only). `sbx-claude-code shell` opens bash in it instead. `--name <name>` gives a project another sandbox, and with `--clone` that one works on a private clone of the repository, so your checkout stays untouched. A project can bring its own setup in `sbx/sbx.setup.ts`, which runs on the host with your rights and without asking, so launch only projects you trust (see `sbx-claude-code --help`).
+- `sbx-claude-code` — prepare the project on the host, then create, maintain and launch the sbx sandbox itself (image, mounts, network policy, plugins and settings, cross-session messaging, voice, desktop notifications; Linux only). `sbx-claude-code shell` opens bash in it instead. `--name <name>` gives a project another sandbox, and with `--clone` that one works on a private clone of the repository, so your checkout stays untouched. A project can bring its own setup in `sbx/sbx.setup.ts`, which runs on the host with your rights and without asking, so launch only projects you trust (see `sbx-claude-code --help`). A launch shows live progress (`SAFE_AGENT_CLI_PLAIN_LOG=1` for plain lines) and writes its full log to `~/.local/state/safe-agent-cli/sbx/launches/<sandbox>.log`.
 
 `src/sbx/da-sbx-extension.ts` is the same host preparation as an extension of claude-sbx, the sandbox launcher
 of the infrastructure repo: set `"extension"` in `~/.config/da-sbx/config.json` to its absolute path.
@@ -349,6 +349,7 @@ same, so it can point you here when a mount looks wrong.
 - `src/adapters/codex.ts` — Codex-specific config/env mapping and launch args.
 - `src/commands/claude-code.tsx`, `src/commands/codex.tsx` — Thin public entrypoints.
 - `src/commands/sbx-claude-code.ts`, `src/sbx/lifecycle/`, `src/sbx/messaging/`, `src/sbx/voice.ts`, `src/sbx/default.Dockerfile` — The built-in sbx lifecycle of `sbx-claude-code`.
+- `src/reporting/` — What a launch does as events, and what shows them: plain lines, the live progress of `sbx-claude-code`, and its log file.
 - `src/notify/` — Desktop notifications for `safe-claude-code` and `sbx-claude-code`: the hooks, and the relay that shows and dismisses them.
 - `src/sbx/host-steps.ts`, `src/sbx/` — Host-side preparation of an sbx launch (settings validation, `sandbox.enabled: false`, project defaults, symlink approvals turned into files to copy, fragments).
 - `src/sbx/rtk-sbx.ts`, `src/sbx/rtk-gain.ts` — rtk inside the sandbox, and its statistics added to the host's `rtk gain` when Claude exits and at the next launch. After `rtk gain --reset` on the host, the commands of sandboxes that still exist come back; `--by-rule`, `--by-pipeline`, `--by-method` and `--by-layer` count the host's commands only.

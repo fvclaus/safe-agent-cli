@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { readJsonFile, sbxStateDir, writeJsonFile } from './lifecycle/records.js';
-import { runCommand } from './lifecycle/sbx-cli.js';
+import { runCommand } from '../run-command.js';
 import { warn } from './lifecycle/stage-log.js';
 
 // Voice dictation in a sandbox: Claude Code records with SoX's `rec`, which

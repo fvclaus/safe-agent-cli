@@ -1,6 +1,6 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { spawnSync } from 'node:child_process';
 import { join, posix } from 'node:path';
+import { runCommand, runOrThrow } from '../run-command.js';
 
 // sbx shares skills with sandboxes through its own machine-wide skill store,
 // filled by `sbx skills import`. safe-agent-cli never writes into that store
@@ -94,21 +94,14 @@ export function parseSkillStoreListing(stdout: string): string {
   return store;
 }
 
-export function resolveSkillStoreDir(): string {
-  const result = spawnSync('sbx', ['skills', 'ls', '--json'], { encoding: 'utf8' });
-  if (result.error) throw result.error;
-  if ((result.status ?? 1) !== 0) {
-    throw new Error(`'sbx skills ls --json' failed: ${result.stderr.trim() || `exit code ${result.status}`}`);
-  }
-  return parseSkillStoreListing(result.stdout);
+export async function resolveSkillStoreDir(): Promise<string> {
+  return parseSkillStoreListing(await runOrThrow(['sbx', 'skills', 'ls', '--json'], "'sbx skills ls --json'"));
 }
 
 /** Removes one skill from sbx's skill store; the error text, or null on success. */
-export function removeStoreSkill(name: string): string | null {
-  const result = spawnSync('sbx', ['skills', 'rm', '--force', name], { encoding: 'utf8' });
-  if (result.error) return result.error.message;
-  if ((result.status ?? 1) !== 0) return result.stderr.trim() || `exit code ${result.status}`;
-  return null;
+export async function removeStoreSkill(name: string): Promise<string | null> {
+  const result = await runCommand(['sbx', 'skills', 'rm', '--force', name]);
+  return result.exitCode === 0 ? null : result.stderr.trim() || `exit code ${result.exitCode}`;
 }
 
 export interface SkillStoreCheck {
@@ -124,15 +117,15 @@ export interface SkillStoreCheck {
  * failed removal is a warning. A failure to compare is a warning too: the
  * launch does not need the store.
  */
-export function checkSkillStore(
+export async function checkSkillStore(
   hostHome: string,
   launchLogPluginName: string,
-  removeSkill: (name: string) => string | null = removeStoreSkill,
-): SkillStoreCheck {
+  removeSkill: (name: string) => Promise<string | null> = removeStoreSkill,
+): Promise<SkillStoreCheck> {
   let storeDir: string;
   let drift: SkillStoreDrift;
   try {
-    storeDir = resolveSkillStoreDir();
+    storeDir = await resolveSkillStoreDir();
     drift = compareSkillStore([join(hostHome, '.agents', 'skills'), join(hostHome, '.claude', 'skills')], storeDir);
   } catch (e) {
     return {
@@ -145,7 +138,7 @@ export function checkSkillStore(
   const driftLine = describeSkillStoreDrift(drift, storeDir);
   if (driftLine) warnings.push(driftLine);
   if (listSkillDirs(storeDir).includes(launchLogPluginName)) {
-    const error = removeSkill(launchLogPluginName);
+    const error = await removeSkill(launchLogPluginName);
     if (error === null) fixed.push(`removed the old copy of the launch-log mod (${launchLogPluginName}) from the sbx skill store`);
     else {
       warnings.push(

@@ -14,7 +14,8 @@ import { baseImages } from '../src/sbx/lifecycle/template.js';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_DOCKERFILE, DEFAULT_IMAGE, resolveDockerfile, sandboxNameFor } from '../src/sbx/lifecycle/project.js';
 import { recreateKey } from '../src/sbx/lifecycle/recreate-prompt.js';
-import { ok, runSteps, stage, step, warn } from '../src/sbx/lifecycle/stage-log.js';
+import { runSteps, stage, step } from '../src/reporting/events.js';
+import { ok, warn } from '../src/sbx/lifecycle/stage-log.js';
 
 const dirs: string[] = [];
 afterEach(() => {

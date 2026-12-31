@@ -1,6 +1,6 @@
-import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { realpathOrSelf } from '../paths.js';
+import { runCommand } from '../run-command.js';
 
 export interface Worktree {
   /** With symlinks resolved, when the folder exists. */
@@ -33,14 +33,10 @@ export interface GitResult {
  * Runs git for the repository `cwd` lies in. Variables like GIT_DIR, which point git at one repository whatever
  * the folder, are dropped: a worktree asked for its status would answer with another one's.
  */
-export function git(cwd: string, args: string[]): GitResult {
+export async function git(cwd: string, args: string[]): Promise<GitResult> {
   const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_INDEX_FILE: _index, GIT_COMMON_DIR: _common, ...env } = process.env;
-  const result = spawnSync('git', args, { cwd, env, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
-  return {
-    ok: result.status === 0,
-    stdout: result.stdout ?? '',
-    reason: result.error?.message ?? (result.stderr.trim() || `git ${args[0]} exited with status ${result.status}`),
-  };
+  const { exitCode, stdout, stderr } = await runCommand(['git', ...args], { cwd, env });
+  return { ok: exitCode === 0, stdout, reason: stderr.trim() || `git ${args[0]} exited with status ${exitCode}` };
 }
 
 /** Parses `git worktree list --porcelain -z`: NUL-terminated lines, an empty one after each worktree. */
@@ -67,9 +63,11 @@ export function parseWorktreeList(porcelain: string): Worktree[] {
 }
 
 /** The worktrees of `cwd`'s git repository, or undefined outside one. */
-export function listWorktrees(cwd: string): Worktrees | undefined {
-  const toplevel = git(cwd, ['rev-parse', '--show-toplevel']);
-  const list = git(cwd, ['worktree', 'list', '--porcelain', '-z']);
+export async function listWorktrees(cwd: string): Promise<Worktrees | undefined> {
+  const [toplevel, list] = await Promise.all([
+    git(cwd, ['rev-parse', '--show-toplevel']),
+    git(cwd, ['worktree', 'list', '--porcelain', '-z']),
+  ]);
   if (!toplevel.ok || !list.ok) return undefined;
   const [main, ...linked] = parseWorktreeList(list.stdout);
   if (main === undefined) return undefined;

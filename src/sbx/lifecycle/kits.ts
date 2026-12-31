@@ -1,5 +1,5 @@
 import { ErrorWithFixCommands } from '../../launch-log.js';
-import { requireOk, runCommand } from './sbx-cli.js';
+import { requireOk, runCommand } from '../../run-command.js';
 
 // sbx adds kits at create time only, so a kit added to KITS reaches an
 // existing sandbox only through a recreate: the lifecycle offers one when the

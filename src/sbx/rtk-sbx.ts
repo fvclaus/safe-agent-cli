@@ -5,7 +5,8 @@ import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import type { Log } from '../launch-log.js';
 import { installedRtkVersionFailure, isRtkHookInstalled } from '../rtk.js';
-import { copyIntoSandbox, requireOk, runCommand } from './lifecycle/sbx-cli.js';
+import { requireOk, runCommand } from '../run-command.js';
+import { copyIntoSandbox } from './lifecycle/sbx-cli.js';
 
 // rtk in an sbx sandbox, for both sbx launch paths. A host whose
 // ~/.claude/settings.json runs the rtk hook gets rtk in its sandboxes too:

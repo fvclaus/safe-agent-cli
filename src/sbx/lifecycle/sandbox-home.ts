@@ -1,4 +1,4 @@
-import { requireOk, runCommand } from './sbx-cli.js';
+import { requireOk, runCommand } from '../../run-command.js';
 
 const homes = new Map<string, Promise<string>>();
 

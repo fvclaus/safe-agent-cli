@@ -33,6 +33,11 @@ export function sbxStateDir(env: NodeJS.ProcessEnv = process.env, home: string =
   return stateDir('sbx', env, home);
 }
 
+/** The full log of the sandbox's last launch. */
+export function launchLogPath(stateDir: string, sandboxName: string): string {
+  return join(stateDir, 'launches', `${sandboxName}.log`);
+}
+
 function sandboxRecordPath(stateDir: string, sandboxName: string): string {
   return join(stateDir, 'sandboxes', `${sandboxName}.json`);
 }

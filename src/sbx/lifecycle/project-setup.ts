@@ -2,8 +2,9 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { pathToFileURL } from 'node:url';
+import { step } from '../../reporting/events.js';
 import type { ResolvedProject } from './project.js';
-import { info, step, warn } from './stage-log.js';
+import { info, warn } from './stage-log.js';
 
 // A project can bring its own sandbox setup and network hosts in
 // `<project>/sbx/sbx.setup.ts`. The contract is claude-sbx's (the launcher of
@@ -24,7 +25,7 @@ export interface SandboxContext {
   perProject: boolean;
   /** Whether the image is, or builds on, `safe-agent-cli/default`. */
   onSharedImage: boolean;
-  /** Logs an `INFO:` line tagged with the current stage and step. */
+  /** Logs an `INFO:` line tagged with the current stage and step. Use it instead of console.log, which breaks the live progress. */
   log: (message: string) => void;
   /** Logs a `WARNING:` line, tagged the same way. */
   warn: (message: string) => void;

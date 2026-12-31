@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { runOrThrow } from '../run-command.js';
 
 // sbx (Docker Sandboxes) proxies GitHub credentials into the container itself
 // — no sbx launch runs its own setupGithubIntegration (see
@@ -20,14 +20,7 @@ const NOT_FOUND_MARKER = 'No secrets found';
  * secret ls` itself fails to run — this never silently degrades to "not
  * configured", matching this codebase's general error-handling stance.
  */
-export function isGithubConfiguredGlobally(): boolean {
-  const args = ['secret', 'ls', '--service', 'github', '--global'];
-  const result = spawnSync('sbx', args, { encoding: 'utf8' });
-  if (result.error) {
-    throw new Error(`failed to run sbx secret ls: ${result.error.message}`);
-  }
-  if (result.status !== 0) {
-    throw new Error(`sbx ${args.join(' ')} exited with code ${result.status}: ${result.stderr}`);
-  }
-  return !result.stdout.includes(NOT_FOUND_MARKER);
+export async function isGithubConfiguredGlobally(): Promise<boolean> {
+  const listing = await runOrThrow(['sbx', 'secret', 'ls', '--service', 'github', '--global'], 'sbx secret ls');
+  return !listing.includes(NOT_FOUND_MARKER);
 }

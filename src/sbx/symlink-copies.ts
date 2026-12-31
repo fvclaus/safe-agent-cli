@@ -70,7 +70,7 @@ export function uncopyableReason(target: string, home: string): string | undefin
 }
 
 export async function resolveSymlinkCopyPlan(options: ResolveSymlinkCopyPlanOptions): Promise<SymlinkCopyPlan> {
-  const scan = scanForExternalSymlinks(options.projectRoot, {
+  const scan = await scanForExternalSymlinks(options.projectRoot, {
     ...(options.excludeDirs !== undefined && { excludeDirs: options.excludeDirs }),
     ...(options.warnMs !== undefined && { warnMs: options.warnMs }),
   });

@@ -4,7 +4,7 @@ import { createServer } from 'node:net';
 import { join } from 'node:path';
 import type { Log } from '../launch-log.js';
 import { readJsonFile, sbxStateDir, writeJsonFile } from './lifecycle/records.js';
-import { requireOk, runCommand, runOrThrow } from './lifecycle/sbx-cli.js';
+import { requireOk, runCommand, runOrThrow } from '../run-command.js';
 
 // Lavish (lavish-axi) shows HTML pages an agent wrote through a small web
 // server, which in a sandbox the host's browser cannot reach. Every sandbox

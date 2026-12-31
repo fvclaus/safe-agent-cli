@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hostPorts } from '../../host-ports.js';
 import { sbxStateDir } from '../lifecycle/records.js';
-import { requireOk, runCommand } from '../lifecycle/sbx-cli.js';
+import { requireOk, runCommand } from '../../run-command.js';
 import { info, ok } from '../lifecycle/stage-log.js';
 import { loadVoiceModule, unloadLeftoverVoiceModule, unloadVoiceModule } from '../voice.js';
 import { messagingNode, type MsgNodeOptions, msgNodeSource } from './node.js';
