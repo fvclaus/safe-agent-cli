@@ -67,8 +67,10 @@ Sandbox: claude-<project folder>-<hash>, created from the first Dockerfile of
   read-only (plus the folders their symlinks point into) and linked into the
   sandbox's ~/.claude. It gets your global git user.name and user.email, copied
   once at creation (Docker's sbx/git-identity kit), so you are the author of
-  commits made in it; without both, no sandbox is created. A sandbox whose
-  image or mounts changed, or that lacks the kit, is offered for recreation.
+  commits made in it; without both, no sandbox is created. sbxMemory
+  (e.g. "8g") and sbxCpus in settings.json limit what it may use of the host. A
+  sandbox whose image, mounts or limits changed, or that lacks the kit, is
+  offered for recreation.
 
 Every launch also:
   - adds localhost and sbxNetworkAllow to sbx's machine-wide network policy;

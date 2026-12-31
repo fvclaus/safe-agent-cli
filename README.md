@@ -97,6 +97,8 @@ prevent.
 | `sbxDockerfile` | string | unset | Dockerfile `sbx-claude-code` builds the sandbox image from when the project has no `sbx/Dockerfile`; `~` is expanded. Unset means the built-in minimal image. Start it with `FROM safe-agent-cli/default:latest` to keep voice, Node.js and the files sbx's Claude Code kit expects (`docker.io/sbx/claude`, which the default image builds on). |
 | `sbxNetworkAllow` | string[] | unset | Hosts `sbx-claude-code` adds to sbx's machine-wide network policy on every launch, next to `localhost` (exact hosts, `*.` wildcards, `host:port`). |
 | `sbxCopyFiles` | string[] | unset | `~/...` files `sbx-claude-code` copies into the sandbox on every launch, to the same `~`-relative path (e.g. the script your `statusLine` runs). |
+| `sbxMemory` | string | unset | Memory limit of the sandboxes `sbx-claude-code` creates: a whole number followed by `m` or `g`, at least `512m` (e.g. `"8g"`). Unset means sbx's default, half of the host's memory (at most 32 GiB). sbx fixes it at creation, so after a change the next launch offers to recreate the sandbox. |
+| `sbxCpus` | number | unset | CPU limit of those sandboxes, handled the same way. Unset means sbx's default, all CPUs. |
 | `notifications` | boolean | `true` | Desktop notifications (Linux, needs `gdbus`) when a `safe-claude-code` or `sbx-claude-code` session asks for permission, a question, or is idle; dismissed once the session moves on. |
 | `notifyTimeoutSeconds` | number | `30` | Seconds a notification stays on screen; `0` keeps it until the session moves on. |
 | `notifyImmediate` | string[] | `[]` | `"permission"` and/or `"finished"`: notify at once when a permission prompt opens or Claude stops, instead of after Claude Code's own delay (about 6 s and 60 s). |

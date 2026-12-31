@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { NotifyImmediate } from './notify/hooks.js';
 import { DEFAULT_NOTIFY_TIMEOUT_SECONDS } from './notify/relay.js';
+import { memoryMiB, MIN_MEMORY_MIB } from './sbx/lifecycle/limits.js';
 
 // safe-agent-cli's own user settings, distinct from the .claude/settings*.json
 // files owned by Claude Code. Optional file; every setting has a default.
@@ -51,6 +52,10 @@ export interface UserSettings {
    * the same `~`-relative path there (e.g. a statusLine script).
    */
   sbxCopyFiles?: string[];
+  /** Memory limit of the sandboxes sbx-claude-code creates, e.g. "8g" or "512m". Unset means sbx's default. */
+  sbxMemory?: string;
+  /** CPU limit of the sandboxes sbx-claude-code creates. Unset means sbx's default. */
+  sbxCpus?: number;
   /** Desktop notifications when a Claude session needs attention (safe-claude-code and sbx-claude-code). */
   notifications: boolean;
   /** Seconds a notification stays on screen; 0 keeps it until the session moves on. */
@@ -83,7 +88,9 @@ const KNOWN_KEYS = [
   'notifyImmediate',
   'notifyTimeoutSeconds',
   'sbxCopyFiles',
+  'sbxCpus',
   'sbxDockerfile',
+  'sbxMemory',
   'sbxNetworkAllow',
   'sbxSymlinkScanExcludeDirs',
 ];
@@ -180,6 +187,18 @@ export function parseUserSettings(content: string): ParsedUserSettings {
         continue;
       }
       settings.sbxCopyFiles = value;
+    } else if (key === 'sbxMemory') {
+      if (typeof value !== 'string' || (memoryMiB(value) ?? 0) < MIN_MEMORY_MIB) {
+        errors.push(`"sbxMemory" must be a whole number followed by m or g, at least ${MIN_MEMORY_MIB}m (e.g. "8g"), got ${JSON.stringify(value)}`);
+        continue;
+      }
+      settings.sbxMemory = value;
+    } else if (key === 'sbxCpus') {
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+        errors.push(`"sbxCpus" must be a whole number of at least 1, got ${JSON.stringify(value)}`);
+        continue;
+      }
+      settings.sbxCpus = value;
     } else if (!IGNORED_KEYS.has(key)) {
       errors.push(
         'unrecognized key "' + key + '" — check for typos ' +

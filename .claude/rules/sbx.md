@@ -170,8 +170,10 @@ folder>`), exit (once Claude has exited, adds the sandbox's rtk statistics to th
 - Kits (`src/sbx/lifecycle/kits.ts`): every sandbox is created with Docker's `sbx/git-identity`, which copies the
   host's global git `user.name` and `user.email` into it once, at creation; without it commits are authored by
   `agent`. The launch stops with an `ERROR:` before creating or removing a sandbox when the host has not set both.
-- A sandbox whose image hash or mounts differ from its record, that has no record, or that lacks a kit (any version
-  counts, per `sbx inspect --json`) is offered for recreation in a keyboard prompt
+- Limits (`src/sbx/lifecycle/limits.ts`): `sbxMemory` and `sbxCpus` become `sbx create --memory`/`--cpus`; unset means
+  sbx's defaults. More than the host has is an `ERROR:` before anything starts.
+- A sandbox whose image hash, mounts or limits differ from its record, that has no record, or that lacks a kit (any
+  version counts, per `sbx inspect --json`) is offered for recreation in a keyboard prompt
   (`src/sbx/lifecycle/recreate-prompt.tsx`; without a terminal it is kept with a `WARNING:`).
 - Every launch adds `localhost` plus `sbxNetworkAllow` to sbx's machine-wide network policy, copies approved
   symlink targets (identical absolute path) and `sbxCopyFiles` (`~`-relative) in, copies the host's

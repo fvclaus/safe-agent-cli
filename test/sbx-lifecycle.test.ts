@@ -8,6 +8,7 @@ import { hostPorts } from '../src/host-ports.js';
 import { resolveHomeCopies } from '../src/sbx/lifecycle/copy.js';
 import { staleReasons } from '../src/sbx/lifecycle/lifecycle.js';
 import { parseKits } from '../src/sbx/lifecycle/kits.js';
+import { assertLimitsFitHost } from '../src/sbx/lifecycle/limits.js';
 import { baseImages } from '../src/sbx/lifecycle/template.js';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_DOCKERFILE, DEFAULT_IMAGE, resolveDockerfile, sandboxNameFor } from '../src/sbx/lifecycle/project.js';
@@ -85,15 +86,15 @@ describe('staleReasons', () => {
   const kits = ['docker.io/sbx/claude:1', 'docker.io/sbx/git-identity:2.0.0'];
 
   test('nothing when image and mounts match the record', () => {
-    expect(staleReasons({ dockerfileHash: 'a', mounts }, 'a', mounts, kits)).toEqual([]);
+    expect(staleReasons({ dockerfileHash: 'a', mounts }, { dockerfileHash: 'a', mounts }, kits)).toEqual([]);
   });
 
   test('a missing record is a reason', () => {
-    expect(staleReasons(undefined, 'a', mounts, kits)).toHaveLength(1);
+    expect(staleReasons(undefined, { dockerfileHash: 'a', mounts }, kits)).toHaveLength(1);
   });
 
   test('names a changed image and each added or removed mount', () => {
-    const reasons = staleReasons({ dockerfileHash: 'a', mounts }, 'b', ['/p', '/h/shared/hooks:ro'], kits);
+    const reasons = staleReasons({ dockerfileHash: 'a', mounts }, { dockerfileHash: 'b', mounts: ['/p', '/h/shared/hooks:ro'] }, kits);
     expect(reasons).toHaveLength(2);
     expect(reasons[1]).toContain('+/h/shared/hooks:ro');
     expect(reasons[1]).toContain('-/h/.claude/hooks:ro');
@@ -101,8 +102,31 @@ describe('staleReasons', () => {
 
   test('a missing kit is a reason, with or without a record', () => {
     const lacking = ['docker.io/sbx/claude:1'];
-    expect(staleReasons({ dockerfileHash: 'a', mounts }, 'a', mounts, lacking)[0]).toContain('sbx/git-identity');
-    expect(staleReasons(undefined, 'a', mounts, lacking)).toHaveLength(2);
+    expect(staleReasons({ dockerfileHash: 'a', mounts }, { dockerfileHash: 'a', mounts }, lacking)[0]).toContain('sbx/git-identity');
+    expect(staleReasons(undefined, { dockerfileHash: 'a', mounts }, lacking)).toHaveLength(2);
+  });
+});
+
+describe('sandbox limits', () => {
+  const spec = { dockerfileHash: 'a', mounts: ['/p'] };
+  const kits = ['sbx/git-identity:1.0.0'];
+
+  test('setting, changing or dropping one makes the sandbox outdated', () => {
+    expect(staleReasons(spec, { ...spec, memory: '8g' }, kits)[0]).toContain("memory sbx's default → 8g");
+    expect(staleReasons({ ...spec, cpus: 4 }, { ...spec, cpus: 6 }, kits)[0]).toContain('CPUs 4 → 6');
+    expect(staleReasons({ ...spec, memory: '8g', cpus: 4 }, spec, kits)).toHaveLength(1);
+  });
+
+  test('the same amount in another unit is no change', () => {
+    expect(staleReasons({ ...spec, memory: '8g' }, { ...spec, memory: '8192M' }, kits)).toEqual([]);
+  });
+
+  test('more than the host has is an error', () => {
+    const host = { memoryMiB: 16000, cpus: 8 };
+    expect(() => assertLimitsFitHost({ memory: '15g', cpus: 8 }, host)).not.toThrow();
+    expect(() => assertLimitsFitHost({}, host)).not.toThrow();
+    expect(() => assertLimitsFitHost({ memory: '16g' }, host)).toThrow('sbxMemory is 16g');
+    expect(() => assertLimitsFitHost({ cpus: 9 }, host)).toThrow('sbxCpus is 9');
   });
 });
 

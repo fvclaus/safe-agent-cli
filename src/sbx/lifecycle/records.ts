@@ -1,6 +1,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { readJsonFile, stateDir, writeJsonFile } from '../../state-files.js';
+import type { SandboxLimits } from './limits.js';
 
 export { readJsonFile, writeJsonFile };
 
@@ -9,11 +10,15 @@ export { readJsonFile, writeJsonFile };
 // the same file and lose each other's update. A malformed file reads as
 // missing.
 
-export interface SandboxRecord {
+/** What a sandbox is created from. sbx applies all of it at create time only, so a difference needs a recreate. */
+export interface SandboxSpec extends SandboxLimits {
   /** sha256 of the Dockerfile the sandbox's template was built from. */
   dockerfileHash: string;
-  /** The workspace list `sbx create` was given, in order. sbx binds workspaces at create time only, so a different list needs a recreate. */
+  /** The workspace list `sbx create` was given, in order. */
   mounts: string[];
+}
+
+export interface SandboxRecord extends SandboxSpec {
   /** When `claude update` last succeeded inside the sandbox (local ISO 8601). */
   lastClaudeUpdate?: string;
 }

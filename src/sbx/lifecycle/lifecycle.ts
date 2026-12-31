@@ -9,11 +9,12 @@ import { copyHomeFiles, copySymlinkTargets, resolveHomeCopies } from './copy.js'
 import { applyKeybindings, linkGlobalConfig, updateClaudeInSandbox } from './host-sync.js';
 import { installLaunchLogPlugin, launchLogEnvArgs, pushLaunchLog, sandboxLaunchLogPaths } from './launch-log-sbx.js';
 import { kitFlags, KITS, missingKits, requireHostGitIdentity, sandboxKits } from './kits.js';
+import { assertLimitsFitHost, limitChanges, limitFlags } from './limits.js';
 import { desiredMounts } from './mounts.js';
 import { applyNetworkAllow, ensureNetworkPolicyInitialized, networkPolicyStatus } from './network-policy.js';
 import { installHostPlugins } from './plugins.js';
 import type { ResolvedProject } from './project.js';
-import { readSandboxRecord, sbxStateDir, writeSandboxRecord } from './records.js';
+import { readSandboxRecord, type SandboxSpec, sbxStateDir, writeSandboxRecord } from './records.js';
 import { promptRecreate } from './recreate-prompt.js';
 import { sandboxHome } from './sandbox-home.js';
 import { requireOk, runCommand, runInherit } from './sbx-cli.js';
@@ -60,13 +61,12 @@ async function sandboxExists(name: string): Promise<boolean> {
 
 /** Why an existing sandbox no longer matches what this launch would create it from; empty when it does. `kits` are the ones it has. */
 export function staleReasons(
-  record: { dockerfileHash: string; mounts: string[] } | undefined,
-  dockerfileHash: string,
-  mounts: readonly string[],
+  record: SandboxSpec | undefined,
+  { dockerfileHash, mounts, ...limits }: SandboxSpec,
   kits: readonly string[],
 ): string[] {
   const reasons = missingKits(kits).map((kit) => `it was created without the kit ${kit.ref}, which ${kit.purpose}`);
-  if (!record) return [...reasons, 'there is no record of the image and mounts it was created with'];
+  if (!record) return [...reasons, 'there is no record of the image, mounts and limits it was created with'];
   if (record.dockerfileHash !== dockerfileHash) reasons.push('its image was built from a different Dockerfile or base image');
   if (JSON.stringify(record.mounts) !== JSON.stringify(mounts)) {
     const added = mounts.filter((m) => !record.mounts.includes(m));
@@ -74,32 +74,35 @@ export function staleReasons(
     const parts = [...added.map((m) => `+${m}`), ...removed.map((m) => `-${m}`)];
     reasons.push(`its mounts differ (${parts.length > 0 ? parts.join(', ') : 'order changed'}); sbx binds them at create time only`);
   }
+  const changes = limitChanges(record, limits);
+  if (changes.length > 0) reasons.push(`its limits differ (${changes.join(', ')}); sbx sets them at create time only`);
   return reasons;
 }
 
-async function createSandbox(stateDir: string, project: ResolvedProject, dockerfileHash: string, mounts: string[]): Promise<void> {
+async function createSandbox(stateDir: string, project: ResolvedProject, spec: SandboxSpec): Promise<void> {
+  const limits = limitFlags(spec);
   info(
-    `creating sandbox ${project.sandboxName} from ${project.image} with ${KITS.map((kit) => kit.ref).join(', ')} ` +
-      '(sbx assembles them into an image first, which can take a minute or more)',
+    `creating sandbox ${project.sandboxName} from ${project.image} with ${[...KITS.map((kit) => kit.ref), ...limits].join(' ')} ` +
+      '(sbx assembles an image from it first, which can take a minute or more)',
   );
   requireOk(
     await runCommand([
-      'sbx', 'create', '--skills', 'readwrite', '--name', project.sandboxName, '--template', project.image, 'claude', ...kitFlags(), ...mounts,
+      'sbx', 'create', '--skills', 'readwrite', '--name', project.sandboxName, '--template', project.image, ...limits,
+      'claude', ...kitFlags(), ...spec.mounts,
     ]),
     'sbx create',
   );
-  writeSandboxRecord(stateDir, project.sandboxName, { dockerfileHash, mounts });
+  writeSandboxRecord(stateDir, project.sandboxName, spec);
   ok(`created sandbox ${project.sandboxName}`);
 }
 
 async function recreateIfStale(
   stateDir: string,
   project: ResolvedProject,
-  dockerfileHash: string,
-  mounts: string[],
+  spec: SandboxSpec,
   kits: readonly string[],
 ): Promise<void> {
-  const reasons = staleReasons(readSandboxRecord(stateDir, project.sandboxName), dockerfileHash, mounts, kits);
+  const reasons = staleReasons(readSandboxRecord(stateDir, project.sandboxName), spec, kits);
   if (reasons.length === 0) {
     ok(`sandbox ${project.sandboxName} is current`);
     return;
@@ -117,7 +120,7 @@ async function recreateIfStale(
   await requireHostGitIdentity();
   info(`removing sandbox ${project.sandboxName}`);
   requireOk(await runCommand(['sbx', 'rm', '--force', project.sandboxName]), 'sbx rm');
-  await createSandbox(stateDir, project, dockerfileHash, mounts);
+  await createSandbox(stateDir, project, spec);
 }
 
 /** Runs every stage up to the launch, leaving a running sandbox ready for `sbx run` or `sbx exec`. */
@@ -130,6 +133,8 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
 
   // Checked before anything starts: a bad entry is the user's to fix.
   const homeCopies = resolveHomeCopies(userSettings.sbxCopyFiles ?? [], home);
+  const limits = { memory: userSettings.sbxMemory, cpus: userSettings.sbxCpus };
+  assertLimitsFitHost(limits);
   const { mounts, warnings: mountWarnings } = desiredMounts(project.projectRoot, home);
 
   const probe = await stage('probe', async () => {
@@ -153,11 +158,12 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
   await stage('provision', async () => {
     await ensureNetworkPolicyInitialized(probe.policy);
     await applyNetworkAllow(userSettings.sbxNetworkAllow ?? []);
+    const spec: SandboxSpec = { dockerfileHash: probe.dockerfileHash, mounts, ...limits };
     if (probe.sandbox) {
-      await recreateIfStale(stateDir, project, probe.dockerfileHash, mounts, probe.sandbox.kits);
+      await recreateIfStale(stateDir, project, spec, probe.sandbox.kits);
     } else {
       await requireHostGitIdentity();
-      await createSandbox(stateDir, project, probe.dockerfileHash, mounts);
+      await createSandbox(stateDir, project, spec);
     }
   });
 

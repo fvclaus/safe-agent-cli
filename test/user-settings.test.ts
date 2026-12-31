@@ -125,6 +125,18 @@ describe('parseUserSettings', () => {
     });
   });
 
+  test('sbxMemory and sbxCpus accept what sbx create does', () => {
+    const r = parseUserSettings('{"sbxMemory": "8g", "sbxCpus": 6}');
+    expect(r.errors).toEqual([]);
+    expect(r.settings).toMatchObject({ sbxMemory: '8g', sbxCpus: 6 });
+    for (const memory of ['8', '8gb', '1.5g', '256m', '0g', 8]) {
+      expect(parseUserSettings(JSON.stringify({ sbxMemory: memory })).errors).toHaveLength(1);
+    }
+    for (const cpus of [0, 1.5, -1, '4']) {
+      expect(parseUserSettings(JSON.stringify({ sbxCpus: cpus })).errors).toHaveLength(1);
+    }
+  });
+
   test('sbxCopyFiles entries must start with ~/', () => {
     for (const value of [['/home/me/x'], ['x'], '~/x']) {
       const r = parseUserSettings(JSON.stringify({ sbxCopyFiles: value }));
