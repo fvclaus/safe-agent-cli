@@ -5,6 +5,7 @@ import { log, logFatal } from '../launch-log.js';
 import { hostPorts } from '../host-ports.js';
 import { runHostSteps } from '../sbx/host-steps.js';
 import { sbxProjectRoot } from '../sbx/project-root.js';
+import { ensureSbxDaemon } from '../sbx/lifecycle/daemon.js';
 import { afterClaude, launchClaude, openShell, prepareSandbox } from '../sbx/lifecycle/lifecycle.js';
 import { resolveProject } from '../sbx/lifecycle/project.js';
 import { runHub } from '../sbx/messaging/bridge.js';
@@ -53,6 +54,10 @@ current folder), creating and maintaining the sandbox itself.
   --skip-update             Skip \`claude update\` inside the sandbox (otherwise it
                             runs at most once a day per sandbox).
   -- <claude args...>       Passed on to claude.
+
+The sbx daemon is started first unless it runs already, without HTTP_PROXY,
+HTTPS_PROXY and ALL_PROXY: it outlives this launch, and a proxy that ends with it
+would cut every sandbox off. For a permanent proxy use sbx settings set proxy.
 
 On the host, before the sandbox: the generated CLAUDE.local.md check, settings
 validation, the GitHub check, the list of dangling git worktrees (asks GitHub
@@ -111,6 +116,8 @@ async function main(): Promise<void> {
     printHelp();
     return;
   }
+  // Before the host steps, whose GitHub check is the launch's first other sbx command.
+  await ensureSbxDaemon();
   const { copies, userSettings, rtk } = await runHostSteps({
     skipSettingsSchema: args.skipSettingsSchema,
     log,

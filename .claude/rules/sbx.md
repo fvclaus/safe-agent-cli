@@ -152,6 +152,10 @@ folder>`), exit (once Claude has exited, adds the sandbox's rtk statistics to th
 `[stage/step]` after the level prefix (`src/sbx/lifecycle/stage-log.ts`). Linux only.
 `sbx-claude-code shell` prepares the sandbox the same way and opens bash instead of Claude.
 
+- The sbx daemon (`src/sbx/lifecycle/daemon.ts`) is started before the host steps, whose GitHub check would
+  otherwise start it with this launch's environment: it outlives the launch, and a proxy variable naming a proxy that
+  ends with the session (safe-chain's, for one) would cut every sandbox off. `HTTP_PROXY`, `HTTPS_PROXY` and
+  `ALL_PROXY` are left out. A running daemon is left alone; `sbx daemon restart` frees one with a dead proxy.
 - Sandbox `claude-<project folder>-<6 hex of the root path>` (`src/sbx/lifecycle/project.ts`), created with
   `--skills readwrite` and the mounts of `src/sbx/lifecycle/mounts.ts`: the project, the read-only
   `~/.claude/{agents,commands,rules,hooks,output-styles,workflows}` (linked into the sandbox's `~/.claude`), and
