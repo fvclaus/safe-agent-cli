@@ -45,7 +45,7 @@ export async function ensureNetworkPolicyInitialized(status: NetworkPolicyStatus
   ok(`initialized sbx's network policy: ${answer}`);
 }
 
-/** Adds `localhost` and the user's sbxNetworkAllow to sbx's machine-wide policy. */
+/** Adds `localhost` and `extra` (the user's and the project's hosts) to sbx's machine-wide policy. */
 export async function applyNetworkAllow(extra: readonly string[]): Promise<void> {
   const hosts = [...new Set([...REQUIRED_NETWORK_ALLOW, ...extra])];
   const result = await runCommand(['sbx', 'policy', 'allow', 'network', hosts.join(',')]);

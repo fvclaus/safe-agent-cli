@@ -99,7 +99,8 @@ Sandbox: claude-<project folder>-<hash>[--<name>], created from the first Docker
   clone, is offered for recreation.
 
 Every launch also:
-  - adds localhost and sbxNetworkAllow to sbx's machine-wide network policy;
+  - adds localhost, sbxNetworkAllow and the project's networkAllow() to sbx's
+    machine-wide network policy;
   - copies approved symlink targets and sbxCopyFiles into the sandbox, into a
     clone also CLAUDE.local.md and .claude/settings.local.json;
   - copies the host's enabledPlugins, extraKnownMarketplaces, model,
@@ -122,6 +123,14 @@ Every launch also:
     hub runs);
   - shows a desktop notification when a session in the sandbox needs you
     (relay on 127.0.0.1:${ports.relay}; off with "notifications": false).
+
+Project setup: a project can ship <project>/sbx/sbx.setup.ts, exporting
+  sandboxSetup(ctx, runDefault) and/or networkAllow(). It runs on the host with
+  your rights, without asking, on every launch and for shell: launch only
+  projects you trust. sandboxSetup must be async and await its child processes
+  (Bun.$, child_process.spawn), since it runs beside the launcher's own steps;
+  print with ctx.log and ctx.warn. The types are in
+  src/sbx/lifecycle/project-setup.ts.
 
 State: ~/.local/state/safe-agent-cli/sbx/ ($XDG_STATE_HOME/safe-agent-cli/sbx).
 `);

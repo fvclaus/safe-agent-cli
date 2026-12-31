@@ -184,13 +184,18 @@ folder>`), exit (once Claude has exited, adds the sandbox's rtk statistics to th
 - A sandbox whose image hash, mounts or limits differ from its record, that has no record, or that lacks a kit (any
   version counts, per `sbx inspect --json`) is offered for recreation in a keyboard prompt
   (`src/sbx/lifecycle/recreate-prompt.tsx`; without a terminal it is kept with a `WARNING:`).
-- Every launch adds `localhost` plus `sbxNetworkAllow` to sbx's machine-wide network policy, copies approved
+- Every launch adds `localhost`, `sbxNetworkAllow` and the project's `networkAllow()` to sbx's machine-wide network policy, copies approved
   symlink targets (identical absolute path) and `sbxCopyFiles` (`~`-relative) in, copies the host's
   `enabledPlugins`, `extraKnownMarketplaces`, `model`, `effortLevel`, `statusLine`, `crossSessionInbound`,
   `outputStyle`, `autoMemoryEnabled` and `tui` into the sandbox's settings.json, installs the enabled plugins,
   copies `keybindings.json`, and runs `claude update` inside at most once per local calendar day (`--skip-update` skips it).
 - Every launch sets `feedbackSurveyRate` to 0 in the sandbox's settings.json, which turns off Claude Code's session
   survey there.
+- Project setup (`src/sbx/lifecycle/project-setup.ts`): `<project>/sbx/sbx.setup.ts` is imported before anything starts;
+  its `networkAllow()` hosts join `sbxNetworkAllow`, its `sandboxSetup(ctx, runDefault)` is a step of the setup stage. The
+  contract is claude-sbx's, so one file serves both launchers, but `ctx.ensurePlaywrightMcp` is missing and `runDefault`
+  does nothing. It runs on the host without approval, by design. A setup that returns no Promise or holds the event loop
+  for a second stops the launch, so the launcher's own setup steps must not block that long either.
 - Clipboard (`src/sbx/lifecycle/clipboard.ts`): every launch turns on sbx's machine-wide `clipboard.imagePaste` and
   `clipboard.textCopy`; `"sbxClipboard": false` leaves both as they are. A failure is a `WARNING:`.
 - `sbx cp` keeps the host's uid and mode. A copy the sandbox user writes to, or whose host file may be readable by

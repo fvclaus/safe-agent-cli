@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +25,8 @@ export interface ResolvedProject {
   tier: DockerfileTier;
   dockerfile: string;
   image: string;
+  /** Whether `image` is the default image or builds on it. */
+  onDefaultImage: boolean;
 }
 
 function shortHash(text: string, length: number): string {
@@ -63,6 +65,11 @@ export function sandboxNameFor(projectRoot: string, name?: string): string {
   return `claude-${folder}${suffix}`;
 }
 
+/** Whether a stage of `dockerfile` (its text) starts from the default image. An ARG in the FROM line is not resolved. */
+export function buildsOnDefaultImage(dockerfile: string): boolean {
+  return /^[ \t]*FROM[ \t]+(?:--\S+[ \t]+)*safe-agent-cli\/default(?::latest)?(?=\s|$)/im.test(dockerfile);
+}
+
 /** The Dockerfile tiers, first match wins: the project's `sbx/Dockerfile`, the user's `sbxDockerfile`, the default. */
 export function resolveDockerfile(
   projectRoot: string,
@@ -89,5 +96,7 @@ export function resolveProject(
   cwd: string = process.cwd(),
 ): ResolvedProject {
   const projectRoot = sbxProjectRoot(cwd);
-  return { projectRoot, launchDir: cwd, sandboxName, clone, ...resolveDockerfile(projectRoot, sbxDockerfile) };
+  const source = resolveDockerfile(projectRoot, sbxDockerfile);
+  const onDefaultImage = source.tier === 'default' || buildsOnDefaultImage(readFileSync(source.dockerfile, 'utf8'));
+  return { projectRoot, launchDir: cwd, sandboxName, clone, ...source, onDefaultImage };
 }

@@ -6,7 +6,7 @@ Wrapper CLIs for launching Claude Code or Codex with scoped GitHub and GCP crede
 
 - `safe-claude-code` — launch Claude Code with scoped credentials under the bwrap-based sandbox setup
 - `safe-codex` — launch Codex with scoped credentials
-- `sbx-claude-code` — prepare the project on the host, then create, maintain and launch the sbx sandbox itself (image, mounts, network policy, plugins and settings, cross-session messaging, voice, desktop notifications; Linux only). `sbx-claude-code shell` opens bash in it instead. `--name <name>` gives a project another sandbox, and with `--clone` that one works on a private clone of the repository, so your checkout stays untouched.
+- `sbx-claude-code` — prepare the project on the host, then create, maintain and launch the sbx sandbox itself (image, mounts, network policy, plugins and settings, cross-session messaging, voice, desktop notifications; Linux only). `sbx-claude-code shell` opens bash in it instead. `--name <name>` gives a project another sandbox, and with `--clone` that one works on a private clone of the repository, so your checkout stays untouched. A project can bring its own setup in `sbx/sbx.setup.ts`, which runs on the host with your rights and without asking, so launch only projects you trust (see `sbx-claude-code --help`).
 
 `src/sbx/da-sbx-extension.ts` is the same host preparation as an extension of claude-sbx, the sandbox launcher
 of the infrastructure repo: set `"extension"` in `~/.config/da-sbx/config.json` to its absolute path.

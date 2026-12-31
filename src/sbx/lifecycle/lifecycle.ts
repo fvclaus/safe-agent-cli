@@ -17,6 +17,7 @@ import { assertLimitsFitHost, limitChanges, limitFlags } from './limits.js';
 import { desiredMounts } from './mounts.js';
 import { applyNetworkAllow, ensureNetworkPolicyInitialized, networkPolicyStatus } from './network-policy.js';
 import { installHostPlugins } from './plugins.js';
+import { loadProjectSetup, runProjectSetup, setupContext } from './project-setup.js';
 import type { ResolvedProject } from './project.js';
 import { readSandboxRecord, type SandboxSpec, sbxStateDir, writeSandboxRecord } from './records.js';
 import { promptRecreate } from './recreate-prompt.js';
@@ -153,6 +154,7 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
   const homeCopies = resolveHomeCopies(userSettings.sbxCopyFiles ?? [], home);
   const limits = { memory: userSettings.sbxMemory, cpus: userSettings.sbxCpus };
   assertLimitsFitHost(limits);
+  const projectSetup = await loadProjectSetup(project.projectRoot);
   const { mounts, warnings: mountWarnings } = desiredMounts(project.projectRoot, home);
 
   const probe = await stage('probe', async () => {
@@ -175,7 +177,7 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
 
   await stage('provision', async () => {
     await ensureNetworkPolicyInitialized(probe.policy);
-    await applyNetworkAllow(userSettings.sbxNetworkAllow ?? []);
+    await applyNetworkAllow([...(userSettings.sbxNetworkAllow ?? []), ...((await projectSetup.networkAllow?.()) ?? [])]);
     const spec: SandboxSpec = { dockerfileHash: probe.dockerfileHash, mounts, ...limits };
     if (probe.sandbox) {
       await recreateIfStale(stateDir, project, spec, probe.sandbox);
@@ -238,6 +240,9 @@ export async function prepareSandbox(options: LifecycleOptions): Promise<Prepare
       ['rtk gain', async () => {
         if (options.rtkBinary !== undefined) await collectRtkGain(name, 'launch', tagged);
       }],
+      ...(projectSetup.sandboxSetup
+        ? [['project setup', () => runProjectSetup(projectSetup, setupContext(project))] as const]
+        : []),
     ]),
   );
 
