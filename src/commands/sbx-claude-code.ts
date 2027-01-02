@@ -102,6 +102,8 @@ Sandbox: claude-<project folder>-<hash>[--<name>], created from the first Docker
   clone, is offered for recreation.
 
 Every launch also:
+  - asks GitHub from inside the sandbox whether it accepts the "github" sbx
+    secret, and stops when it does not;
   - adds localhost, sbxNetworkAllow and the project's networkAllow() to sbx's
     machine-wide network policy;
   - copies approved symlink targets and sbxCopyFiles into the sandbox, into a
@@ -109,7 +111,8 @@ Every launch also:
   - copies the host's enabledPlugins, extraKnownMarketplaces, model,
     effortLevel, statusLine, crossSessionInbound, outputStyle,
     autoMemoryEnabled and tui into the sandbox's settings.json, installs the
-    enabled plugins and copies keybindings.json;
+    enabled plugins (one that can't be installed stops the launch) and copies
+    keybindings.json;
   - turns off Claude Code's session survey in the sandbox;
   - when the host's ~/.claude/settings.json runs the rtk hook, copies the
     host's rtk (1.2.0 or later) into the sandbox with its hook, and adds what

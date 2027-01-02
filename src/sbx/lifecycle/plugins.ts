@@ -1,6 +1,7 @@
 import { canonicalPluginIds, isPlainObject, OFFICIAL_MARKETPLACE } from './settings-plan.js';
 import { runCommand } from '../../run-command.js';
-import { info, warn } from './stage-log.js';
+import { messageLines } from '../../reporting/plain.js';
+import { info, ok, warn } from './stage-log.js';
 
 export interface PluginInstallPlan {
   marketplaces: { name: string; source: string }[];
@@ -38,26 +39,35 @@ export function pluginInstallPlan(hostSettings: Record<string, unknown>): Plugin
   return { marketplaces: [...marketplaces].map(([name, source]) => ({ name, source })), plugins, warnings };
 }
 
-// Args: <name> <source> pairs, then "--", then plugin ids. The JSON files are
-// grepped for the quoted key, since `claude plugin list` output is not meant
-// for scripts.
-const INSTALL_SCRIPT = `
-set -u
-known="$HOME/.claude/plugins/known_marketplaces.json"
-installed="$HOME/.claude/plugins/installed_plugins.json"
-while [ "$1" != "--" ]; do
-  grep -qF "\\"$1\\"" "$known" 2>/dev/null || claude plugin marketplace add "$2" >/dev/null \\
-    || echo "WARNING: could not add marketplace $1 ($2)"
-  shift 2
-done
-shift
-for p in "$@"; do
-  grep -qF "\\"$p\\"" "$installed" 2>/dev/null && continue
-  claude plugin install "$p" --scope user || echo "WARNING: could not install plugin $p"
-done
-`;
+/** The names a JSON file in the sandbox's ~/.claude/plugins holds as keys; empty when it can't be read, so that the installer runs and names the problem. */
+async function cachedNames(sandboxName: string, file: string, entriesOf: (json: Record<string, unknown>) => unknown): Promise<Set<string>> {
+  const { stdout } = await runCommand(['sbx', 'exec', sandboxName, 'bash', '-c', 'cat "$HOME/.claude/plugins/$1"', '_', file]);
+  try {
+    const json: unknown = JSON.parse(stdout);
+    const entries = isPlainObject(json) ? entriesOf(json) : undefined;
+    return new Set(isPlainObject(entries) ? Object.keys(entries) : []);
+  } catch {
+    return new Set();
+  }
+}
 
-/** The sandbox has its own plugin cache, so `enabledPlugins` alone leaves every host plugin uncached. Installs what is missing; cached plugins are left alone. */
+/** Runs `claude plugin <args>` in the sandbox; undefined when it worked, else everything it said about the failure, one indented line each. */
+async function pluginCommandError(sandboxName: string, args: readonly string[]): Promise<string | undefined> {
+  const result = await runCommand(['sbx', 'exec', sandboxName, 'claude', 'plugin', ...args]);
+  if (result.exitCode === 0) {
+    for (const line of messageLines(result.stdout)) info(line);
+    return undefined;
+  }
+  const said = messageLines(result.stderr.trim() || result.stdout);
+  const lines = said.length > 0 ? said : [`exit code ${result.exitCode}`];
+  return lines.map((line) => `  ${line.replace(/^✘ /, '')}`).join('\n');
+}
+
+/**
+ * The sandbox has its own plugin cache, so `enabledPlugins` alone leaves every host plugin uncached. Installs what is
+ * missing; cached plugins are left alone. Throws when a marketplace or plugin can't be installed, after trying all of
+ * them, with what the installer said about each.
+ */
 export async function installHostPlugins(sandboxName: string, hostSettings: Record<string, unknown> | undefined): Promise<void> {
   const { marketplaces, plugins, warnings } = pluginInstallPlan(hostSettings ?? {});
   for (const w of warnings) warn(w);
@@ -65,15 +75,37 @@ export async function installHostPlugins(sandboxName: string, hostSettings: Reco
     info('the host has no enabled plugins to install');
     return;
   }
-  info(`installing the host's ${plugins.length} enabled plugin(s) (cached ones are skipped)`);
-  const pairs = marketplaces.flatMap((m) => [m.name, m.source]);
-  // Captured, not streamed: the installer's progress would interleave with the other setup steps.
-  const result = await runCommand(['sbx', 'exec', sandboxName, 'bash', '-c', INSTALL_SCRIPT, '_', ...pairs, '--', ...plugins]);
-  for (const raw of `${result.stdout}\n${result.stderr}`.split('\n')) {
-    const line = raw.trimEnd();
-    if (!line.trim()) continue;
-    if (line.startsWith('WARNING: ')) warn(line.slice('WARNING: '.length));
-    else info(line);
+  const [known, installed] = await Promise.all([
+    cachedNames(sandboxName, 'known_marketplaces.json', (json) => json),
+    cachedNames(sandboxName, 'installed_plugins.json', (json) => json['plugins']),
+  ]);
+  const missing = plugins.filter((id) => !installed.has(id));
+  if (missing.length === 0) {
+    ok(`the host's ${plugins.length} enabled plugin(s) are installed`);
+    return;
   }
-  if (result.exitCode !== 0) warn(`plugin install exited with code ${result.exitCode}`);
+  info(`installing ${missing.length} of the host's ${plugins.length} enabled plugin(s): ${missing.join(', ')}`);
+  const failures: string[] = [];
+  // One after the other: every command rewrites the same JSON files.
+  for (const { name, source } of marketplaces) {
+    const wanted = missing.filter((id) => id.endsWith(`@${name}`));
+    if (wanted.length === 0) continue;
+    if (!known.has(name)) {
+      const error = await pluginCommandError(sandboxName, ['marketplace', 'add', source]);
+      if (error !== undefined) {
+        failures.push(`could not add marketplace ${name} (${source}), needed for ${wanted.join(', ')}:\n${error}`);
+        continue;
+      }
+    }
+    for (const id of wanted) {
+      const error = await pluginCommandError(sandboxName, ['install', id, '--scope', 'user']);
+      if (error !== undefined) failures.push(`could not install plugin ${id}:\n${error}`);
+    }
+  }
+  if (failures.length > 0) {
+    throw new Error(
+      `${failures.join('\n')}\nTo launch without a plugin, disable it under enabledPlugins in ~/.claude/settings.json.`,
+    );
+  }
+  ok(`installed ${missing.join(', ')}`);
 }

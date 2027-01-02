@@ -9,6 +9,7 @@ import {
 } from '../launch-log.js';
 import type { LaunchLogLevel } from '../reporting/events.js';
 import { LEVEL_LABELS } from '../reporting/plain.js';
+import { verifyGithubToken } from './github-secret.js';
 import { runHostSteps } from './host-steps.js';
 import { ensureLavishPort } from './lavish-port.js';
 import { collectRtkGain } from './rtk-gain.js';
@@ -37,8 +38,8 @@ import { requireOk, runCommand } from '../run-command.js';
 // ~/.config/da-sbx/config.json and calls four functions of it, in this order:
 //   prepare       on the host, before the sandbox is touched: the host steps;
 //                 returns the files to copy into the sandbox
-//   sandboxSetup  sandbox running: rtk and the Lavish port; returns settings
-//                 for the sandbox's settings.json
+//   sandboxSetup  sandbox running: the GitHub token check, rtk and the Lavish
+//                 port; returns settings for the sandbox's settings.json
 //   beforeLaunch  right before Claude starts: writes the launch log
 //   afterSession  Claude has exited: collects the rtk statistics
 // `claude-sbx shell` calls sandboxSetup only. One of the first three that
@@ -224,13 +225,19 @@ export async function prepare(ctx: PrepareContext): Promise<PrepareResult> {
 }
 
 /**
- * Publishes the Lavish port (see lavish-port.ts), loads the launch-log mod and, when the host runs the rtk hook,
+ * Stops when GitHub rejects the sandbox's token (see github-secret.ts). Then publishes the Lavish port (see
+ * lavish-port.ts), loads the launch-log mod and, when the host runs the rtk hook,
  * installs the rtk plugin (see rtk-sbx.ts) and loads it too, with its hook. claude-sbx merges the settings into the
  * sandbox's settings.json: the hook is added next to the ones already there, once, and removed by the first launch
  * that does not return it. `prepare` already logged why rtk stays out; `claude-sbx shell` calls only this point and
  * ignores the settings.
  */
 export async function sandboxSetup(ctx: SandboxSetupContext): Promise<SandboxSetupResult> {
+  try {
+    await verifyGithubToken(ctx.sandboxName, extensionLog(ctx));
+  } catch (e) {
+    throw withFixCommandsInMessage(e);
+  }
   const rtk = hostRtk();
   const [{ settings }, lavish] = await Promise.all([
     setUpSandbox(ctx, rtk),

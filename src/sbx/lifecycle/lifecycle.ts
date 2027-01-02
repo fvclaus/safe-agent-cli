@@ -29,6 +29,7 @@ import { commitSandboxSettings, emptySettingsPlan, planHostSettings, readHostSet
 import { info, ok, skip, warn } from './stage-log.js';
 import { ensureTemplate } from './template.js';
 import { ensureLavishPort } from '../lavish-port.js';
+import { verifyGithubToken } from '../github-secret.js';
 import { collectRtkGain } from '../rtk-gain.js';
 import { installRtkPlugin, RTK_PLUGIN_ENV, rtkHookCommand } from '../rtk-sbx.js';
 
@@ -36,8 +37,9 @@ import { installRtkPlugin, RTK_PLUGIN_ENV, rtkHookCommand } from '../rtk-sbx.js'
 // runs the host checks (../host-steps.ts):
 //   probe      the reads, asked at once, and the image build when needed
 //   provision  network policy, then create or recreate-if-stale
-//   wake       one exec that starts a stopped sandbox and caches its $HOME, then
-//              the question whether to share the microphone, until answered once
+//   wake       one exec that starts a stopped sandbox and caches its $HOME, the
+//              check that GitHub accepts the sandbox's token, then the question
+//              whether to share the microphone, until answered once
 //   setup      everything that puts the sandbox in shape, at once
 //   commit     the one write of the sandbox's settings.json
 //   launch     `sbx run`
@@ -217,6 +219,7 @@ export function sandboxStages(inputs: () => LaunchInputs, onPrepared: (prepared:
     const name = inputs().project.sandboxName;
     info(`resolving $HOME in sandbox ${name} (starts it when stopped)`);
     info(`sandbox home: ${await sandboxHome(name)}`);
+    await step('github token', () => verifyGithubToken(name, log));
     microphone = await resolveMicrophoneConsent({
       statePath: localStatePath(),
       interactive: Boolean(process.stdin.isTTY),

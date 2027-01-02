@@ -33,6 +33,11 @@ global "github" sbx secret exists (`sbx secret ls --service github --global`; se
 github`); its presence also selects the github-scoped fragments. A secret scoped to one sandbox is not seen:
 that would need the sandbox name. See `src/sbx/github-secret.ts`.
 
+GitHub token: `verifyGithubToken` (same file) asks `https://api.github.com/rate_limit` from inside the running sandbox, in
+the wake stage of `sbx-claude-code` and first in the extension's `sandboxSetup`. A 401 means that GitHub rejects the
+token sbx's proxy adds, and with it every request, even for public repositories: an `ERROR:` with the `sbx secret set
+github` command (`--sandbox <name>` when that sandbox has a secret of its own). Any other failure to ask is a `WARNING:`.
+
 Symlinks: sbx only mounts the project, the nearest folder at or above the launch folder holding a `.git`
 entry (`src/sbx/project-root.ts`; claude-sbx passes its own), so a symlink in it whose target lives outside it
 (e.g. `.env` -> a real secrets file under `$HOME`) would dangle. The project is scanned for such links. A
@@ -110,7 +115,7 @@ and starts Claude with `sbx run -w <project root>`. It loads the module named by
   identical path in the sandbox on every start. It refuses a file inside a mounted folder (the project outside
   clone mode, the shared `~/.claude` folders, ...), so one a mount holds at its host path is left out and one
   mounted at another path stops the launch.
-- `sandboxSetup` publishes the Lavish port, installs the rtk plugin when rtk goes in (see "sbx host steps") and returns
+- `sandboxSetup` checks the GitHub token (see "sbx host steps"), publishes the Lavish port, installs the rtk plugin when rtk goes in (see "sbx host steps") and returns
   the Lavish variables, `env.CLAUDE_CODE_PLUGIN_DIRS` (the mod's folder at its host path, then the rtk plugin's) and
   the rtk hook for the sandbox's settings.json. claude-sbx joins the folders after its own plugin folder, appends the hook to those
   already there, once, and removes what an earlier launch returned and this one does not. Only claude-sbx writes
@@ -191,6 +196,10 @@ carry `[stage/step]` after the level prefix. Linux only.
   `enabledPlugins`, `extraKnownMarketplaces`, `model`, `effortLevel`, `statusLine`, `crossSessionInbound`,
   `outputStyle`, `autoMemoryEnabled` and `tui` into the sandbox's settings.json, installs the enabled plugins,
   copies `keybindings.json`, and runs `claude update` inside at most once per local calendar day (`--skip-update` skips it).
+- Plugins (`src/sbx/lifecycle/plugins.ts`): only what the sandbox's own plugin cache lacks is installed. A marketplace or
+  plugin that can't be installed stops the launch with what the installer said, after all were tried; the way out is
+  disabling the plugin in the host's `enabledPlugins`. A plugin whose marketplace is undeclared or a host path can never
+  reach the sandbox and is a `WARNING:`.
 - Every launch sets `feedbackSurveyRate` to 0 in the sandbox's settings.json, which turns off Claude Code's session
   survey there.
 - Project setup (`src/sbx/lifecycle/project-setup.ts`): `<project>/sbx/sbx.setup.ts` is imported before anything starts;
